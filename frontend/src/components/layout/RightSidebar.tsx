@@ -1,0 +1,400 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
+  BookOpen,
+  Clock,
+  List,
+  Loader2,
+  Menu,
+  Microscope,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Sun,
+  Target,
+  User,
+  X,
+} from "lucide-react";
+import { useApp } from "@/lib/context";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const NAV_ITEMS = [
+  { href: "/", label: "Overview", icon: Activity },
+  { href: "/games", label: "Games", icon: List },
+  { href: "/analysis", label: "Analysis", icon: Microscope },
+  { href: "/reports", label: "Reports", icon: Clock },
+  { href: "/losses", label: "Losses", icon: AlertTriangle },
+  { href: "/patterns", label: "Patterns", icon: Target },
+  { href: "/openings", label: "Openings", icon: BookOpen },
+  { href: "/trades", label: "Trades", icon: ArrowLeftRight },
+];
+
+export function RightSidebar() {
+  const pathname = usePathname();
+  const {
+    username,
+    syncState,
+    triggerSync,
+    cancelSync,
+    colorTheme,
+    toggleColorTheme,
+    settings,
+    toggleSidebar,
+    setSettingsOpen,
+  } = useApp();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const collapsed = settings.sidebarCollapsed;
+  const isSyncing = syncState?.status === "running";
+  const dbCount = syncState?.totalInDb ?? syncState?.analyzedCount ?? 0;
+
+  return (
+    <>
+      {/* Mobile Top Bar (< md) */}
+      <header className="md:hidden order-first sticky top-0 z-40 h-12 bg-card/95 dark:bg-background/95 border-b border-border px-3 flex items-center justify-between gap-2 backdrop-blur-md">
+        <Link href="/" className="flex items-center gap-2 shrink-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.svg" alt="lichess.coach" className="w-6 h-6 rounded-[5px] shrink-0" />
+          <span className="font-heading text-sm font-bold tracking-tight text-foreground">
+            lichess<span className="text-muted-foreground">.coach</span>
+          </span>
+        </Link>
+        <div className="flex items-center gap-1">
+          <Button
+            variant={isSyncing ? "outline" : "default"}
+            size="icon"
+            onClick={() => void (isSyncing ? cancelSync() : triggerSync(false))}
+            aria-label={isSyncing ? "Cancel sync" : "Sync games"}
+            title={isSyncing ? "Cancel sync" : "Sync games"}
+            className={cn(
+              "size-7",
+              isSyncing &&
+                "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300 hover:bg-red-500/25"
+            )}
+          >
+            {isSyncing ? <X className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open settings"
+            title="Settings"
+            className="size-7"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            className="size-7"
+          >
+            <Menu className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      </header>
+
+      {/* Mobile Drawer (< md) */}
+      {mobileOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex justify-end"
+          onClick={() => setMobileOpen(false)}
+        >
+          <aside
+            className="w-64 h-full bg-card border-l border-border shadow-2xl flex flex-col justify-between p-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <div className="flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/logo.svg" alt="lichess.coach" className="w-7 h-7 rounded-[6px] shrink-0" />
+                  <div className="leading-none">
+                    <div className="font-heading text-sm font-bold tracking-tight">
+                      lichess<span className="text-muted-foreground">.coach</span>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground tabular-nums mt-0.5">
+                      {dbCount > 0 ? `${dbCount} games` : "Analytics"}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setMobileOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="size-7"
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
+
+              <nav className="flex flex-col gap-0.5" aria-label="Mobile navigation">
+                {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+                  const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      onClick={() => setMobileOpen(false)}
+                      className={cn(
+                        "flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs font-medium transition-colors",
+                        active
+                          ? "bg-accent text-accent-foreground"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                      )}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{label}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="space-y-2 pt-3 border-t border-border">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md bg-muted/60 border border-border text-xs font-medium text-foreground cursor-pointer hover:bg-accent transition-colors"
+              >
+                <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <span className="truncate">{username}</span>
+              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button variant="outline" size="sm" onClick={toggleColorTheme}>
+                  {colorTheme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  {colorTheme === "dark" ? "Light" : "Dark"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  Settings
+                </Button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Right Collapsible Sidebar (md+) */}
+      <aside
+        aria-label="Primary sidebar"
+        className={cn(
+          "hidden md:flex order-last shrink-0 sticky top-0 h-screen border-l border-border bg-card/95 dark:bg-sidebar backdrop-blur-md flex-col justify-between transition-[width] duration-200 z-40",
+          collapsed ? "w-14" : "w-52"
+        )}
+      >
+        {/* Top Brand + Collapse Toggle + Nav */}
+        <div className="flex flex-col min-h-0 flex-1">
+          <div
+            className={cn(
+              "h-12 px-2 border-b border-border flex items-center shrink-0",
+              collapsed ? "justify-center" : "justify-between px-3"
+            )}
+          >
+            {!collapsed && (
+              <Link href="/" className="flex items-center gap-2 min-w-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/logo.svg" alt="lichess.coach" className="w-6 h-6 rounded-[5px] shrink-0" />
+                <div className="flex flex-col leading-none min-w-0">
+                  <span className="font-heading text-xs font-bold tracking-tight text-foreground truncate">
+                    lichess<span className="text-muted-foreground">.coach</span>
+                  </span>
+                  <span className="text-[10px] text-muted-foreground tabular-nums mt-0.5 truncate">
+                    {dbCount > 0 ? `${dbCount} games` : "Analytics"}
+                  </span>
+                </div>
+              </Link>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleSidebar}
+              title={collapsed ? "Expand sidebar (show names)" : "Collapse sidebar (icons only)"}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="size-7 shrink-0"
+            >
+              {collapsed ? (
+                <PanelRightOpen className="w-4 h-4" />
+              ) : (
+                <PanelRightClose className="w-4 h-4" />
+              )}
+            </Button>
+          </div>
+
+          <nav
+            className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5"
+            aria-label="Primary navigation"
+          >
+            {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+              const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  title={collapsed ? label : undefined}
+                  aria-label={label}
+                  className={cn(
+                    "flex items-center rounded-md text-xs font-medium transition-colors whitespace-nowrap",
+                    collapsed ? "justify-center h-9 w-full" : "gap-2.5 px-2.5 py-2",
+                    active
+                      ? "bg-accent text-accent-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                  )}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {!collapsed && <span>{label}</span>}
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Actions: Account, Sync, Theme, Settings */}
+        <div className="border-t border-border p-2 space-y-1.5 shrink-0">
+          {collapsed ? (
+            <>
+              <Button
+                variant={isSyncing ? "outline" : "default"}
+                size="icon"
+                onClick={() => void (isSyncing ? cancelSync() : triggerSync(false))}
+                title={isSyncing ? "Cancel sync" : "Sync new games"}
+                aria-label={isSyncing ? "Cancel sync" : "Sync new games"}
+                className={cn(
+                  "w-full h-8",
+                  isSyncing &&
+                    "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300 hover:bg-red-500/25"
+                )}
+              >
+                {isSyncing ? <X className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={toggleColorTheme}
+                title={`Switch to ${colorTheme === "dark" ? "Light" : "Dark"} mode`}
+                aria-label="Toggle color theme"
+                className="w-full h-8"
+              >
+                {colorTheme === "dark" ? (
+                  <Sun className="w-3.5 h-3.5" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5" />
+                )}
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => setSettingsOpen(true)}
+                title={`Settings (${username})`}
+                aria-label="Open settings"
+                className="w-full h-8"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title="Manage Lichess account & preferences"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-muted/60 hover:bg-accent border border-border text-xs cursor-pointer transition-colors"
+              >
+                <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <span className="font-medium text-foreground truncate flex-1 text-left">
+                  {username}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-1">
+                <Button
+                  variant={isSyncing ? "outline" : "default"}
+                  size="sm"
+                  onClick={() => void (isSyncing ? cancelSync() : triggerSync(false))}
+                  title={isSyncing ? "Click to cancel sync" : "Sync new games from Lichess"}
+                  className={cn(
+                    "flex-1 h-8",
+                    isSyncing &&
+                      "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/20"
+                  )}
+                >
+                  {isSyncing ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span className="truncate">Syncing</span>
+                      <X className="w-3.5 h-3.5 ml-auto shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Sync
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => void triggerSync(true)}
+                  disabled={isSyncing}
+                  title="Full re-sync all games"
+                  aria-label="Full re-sync"
+                  className="size-8 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={toggleColorTheme}
+                  className="h-8 px-2"
+                >
+                  {colorTheme === "dark" ? (
+                    <Sun className="w-3.5 h-3.5" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5" />
+                  )}
+                  {colorTheme === "dark" ? "Light" : "Dark"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSettingsOpen(true)}
+                  className="h-8 px-2"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  Settings
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}

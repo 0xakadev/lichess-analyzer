@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+frontend/.next/
+frontend/out/
+
+# Local database & runtime data
+backend/data/
+
+# Environment files
+backend/.env
+.env*.local
+
+# Logs & OS files
+*.log
+.DS_Store
+*.tsbuildinfo

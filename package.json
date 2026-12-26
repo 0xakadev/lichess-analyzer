@@ -1,0 +1,18 @@
+{
+  "name": "lichess-analyzer",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "db:start": "bun run scripts/ensure-postgres.ts start",
+    "db:stop": "bun run scripts/ensure-postgres.ts stop",
+    "dev": "bun run scripts/dev.ts",
+    "dev:backend": "bun run db:start && bun --cwd backend run dev",
+    "dev:frontend": "bun --cwd frontend run dev",
+    "build": "cd backend && bun x tsc --noEmit && cd ../frontend && bun run build",
+    "start": "bun run scripts/start.ts",
+    "start:build": "bun run scripts/start.ts --build",
+    "test": "bun run db:start && bun --cwd backend test && bun --cwd frontend test",
+    "test:backend": "bun run db:start && bun --cwd backend test",
+    "test:frontend": "bun --cwd frontend test"
+  }
+}

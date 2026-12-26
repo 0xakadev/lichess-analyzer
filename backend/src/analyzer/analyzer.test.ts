@@ -1,0 +1,602 @@
+import { describe, expect, test } from "bun:test";
+import { Chess } from "chess.js";
+import { formatClockPreset } from "./aggregator";
+import { classifyMove, computeOverallAccuracy, evalToCp, getPieceAtFenSquare, moveAccuracy, normalizeUci, winPctWhite } from "./evalMath";
+import { detectPatternsForMove } from "./patternDetector";
+import { analyzeTradesForGame, classifyTradeType } from "./tradeAnalyzer";
+import { analyzeGame } from "./gameAnalyzer";
+import type { LichessGameRaw } from "./types";
+import { escapeLike, sanitizeSubmittedAnalysis, validateFenInput, validateGameId, validateUsername } from "../security";
+
+describe("evalMath", () => {
+  test("evalToCp handles cp and mate scores", () => {
+    expect(evalToCp({ eval: 120 })).toBe(120);
+    expect(evalToCp({ eval: -3000 })).toBe(-1500);
+    expect(evalToCp({ mate: 1 })).toBeGreaterThan(1000);
+    expect(evalToCp({ mate: -2 })).toBeLessThan(-1000);
+  });
+
+  test("winPctWhite is symmetric around 50%", () => {
+    expect(Math.round(winPctWhite({ eval: 0 }))).toBe(50);
+    expect(winPctWhite({ eval: 300 })).toBeGreaterThan(70);
+    expect(winPctWhite({ eval: -300 })).toBeLessThan(30);
+    expect(winPctWhite({ mate: 3 })).toBe(100);
+    expect(winPctWhite({ mate: -3 })).toBe(0);
+  });
+
+  test("moveAccuracy bounds between 0 and 100", () => {
+    expect(moveAccuracy(0)).toBeCloseTo(100, 1);
+    expect(moveAccuracy(25)).toBeLessThan(35);
+    expect(moveAccuracy(100)).toBe(0);
+  });
+
+  test("normalizeUci converts Lichess king-takes-rook castling notation", () => {
+    const chess = new Chess("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1");
+    expect(normalizeUci(chess, "e8h8")).toBe("e8g8");
+    expect(normalizeUci(chess, "e8a8")).toBe("e8c8");
+
+    const chessW = new Chess("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    expect(normalizeUci(chessW, "e1h1")).toBe("e1g1");
+    expect(normalizeUci(chessW, "e1a1")).toBe("e1c1");
+  });
+
+  test("classifyMove detects book, best, blunder, miss", () => {
+    expect(
+      classifyMove({
+        ply: 2,
+        openingPly: 6,
+        winPctBefore: 52,
+        winPctAfter: 50,
+        winPctLoss: 2,
+        cpLoss: 15,
+        cpBeforeForMover: 20,
+        cpAfterForMover: 5,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: true,
+        isSacrifice: false,
+        isOnlyGoodMove: false,
+        lichessJudgment: null,
+      })
+    ).toBe("book");
+
+    expect(
+      classifyMove({
+        ply: 20,
+        openingPly: 6,
+        winPctBefore: 55,
+        winPctAfter: 25,
+        winPctLoss: 30,
+        cpLoss: 350,
+        cpBeforeForMover: 50,
+        cpAfterForMover: -300,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: false,
+        isSacrifice: false,
+        isOnlyGoodMove: false,
+        lichessJudgment: "Blunder",
+      })
+    ).toBe("blunder");
+
+    expect(
+      classifyMove({
+        ply: 30,
+        openingPly: 6,
+        winPctBefore: 100,
+        winPctAfter: 55,
+        winPctLoss: 45,
+        cpLoss: 900,
+        cpBeforeForMover: 1100,
+        cpAfterForMover: 100,
+        mateBeforeForMover: 2,
+        mateAfterForMover: null,
+        isBestMatch: false,
+        isSacrifice: false,
+        isOnlyGoodMove: false,
+        lichessJudgment: "Blunder",
+      })
+    ).toBe("miss");
+  });
+});
+
+describe("patternDetector", () => {
+  test("detects missed mate and back rank", () => {
+    const fen = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1";
+    const events = detectPatternsForMove({
+      gameId: "t1",
+      usernameLower: "u",
+      speed: "blitz",
+      userColor: "white",
+      createdAt: Date.now(),
+      ply: 40,
+      phase: "endgame",
+      fenBefore: fen,
+      fenAfter: "6k1/5ppp/8/8/8/7P/5PP1/R5K1 b - - 0 1",
+      playedSan: "h3",
+      playedUci: "h2h3",
+      playedFrom: "h2",
+      playedTo: "h3",
+      playedPiece: "p",
+      playedCaptured: null,
+      bestSan: "Ra8#",
+      bestUci: "a1a8",
+      variation: "Ra8#",
+      variationMovesSan: ["Ra8#"],
+      evalBeforeCp: 1185,
+      evalAfterCp: 0,
+      mateBefore: 1,
+      mateAfter: null,
+      cpLoss: 1185,
+      winPctLoss: 50,
+      clockRemainingSec: 30,
+      clockInitialSec: 180,
+      materialDiffBefore: 5,
+      lichessJudgment: "Blunder",
+      isTradeBlunder: false,
+      isBestTrade: false,
+      isBestCapture: false,
+    });
+    const types = events.map((e) => e.pattern_type);
+    expect(types).toContain("missed_mate");
+    expect(types).toContain("missed_back_rank");
+  });
+
+  test("detects missed knight fork", () => {
+    const fen = "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1";
+    const events = detectPatternsForMove({
+      gameId: "t2",
+      usernameLower: "u",
+      speed: "blitz",
+      userColor: "white",
+      createdAt: Date.now(),
+      ply: 30,
+      phase: "endgame",
+      fenBefore: fen,
+      fenAfter: "r3k3/8/8/1N6/8/8/8/5K2 b - - 1 1",
+      playedSan: "Kf1",
+      playedUci: "e1f1",
+      playedFrom: "e1",
+      playedTo: "f1",
+      playedPiece: "k",
+      playedCaptured: null,
+      bestSan: "Nc7+",
+      bestUci: "b5c7",
+      variation: "Nc7+",
+      variationMovesSan: ["Nc7+"],
+      evalBeforeCp: 450,
+      evalAfterCp: 100,
+      mateBefore: null,
+      mateAfter: null,
+      cpLoss: 350,
+      winPctLoss: 25,
+      clockRemainingSec: 45,
+      clockInitialSec: 180,
+      materialDiffBefore: -2,
+      lichessJudgment: "Blunder",
+      isTradeBlunder: false,
+      isBestTrade: false,
+      isBestCapture: false,
+    });
+    expect(events.map((e) => e.pattern_type)).toContain("missed_fork");
+  });
+
+  test("detects hanging piece left undefended", () => {
+    const events = detectPatternsForMove({
+      gameId: "t3",
+      usernameLower: "u",
+      speed: "blitz",
+      userColor: "white",
+      createdAt: Date.now(),
+      ply: 18,
+      phase: "middlegame",
+      fenBefore: "4k3/8/8/4q3/8/8/4R3/4K3 w - - 0 1",
+      fenAfter: "4k3/8/8/4q3/3R4/8/8/4K3 b - - 1 1",
+      playedSan: "Rd4",
+      playedUci: "e2d4",
+      playedFrom: "e2",
+      playedTo: "d4",
+      playedPiece: "r",
+      playedCaptured: null,
+      bestSan: "Rxe5+",
+      bestUci: "e2e5",
+      variation: "Rxe5+",
+      variationMovesSan: ["Rxe5+"],
+      evalBeforeCp: 600,
+      evalAfterCp: -900,
+      mateBefore: null,
+      mateAfter: null,
+      cpLoss: 1500,
+      winPctLoss: 85,
+      clockRemainingSec: 60,
+      clockInitialSec: 180,
+      materialDiffBefore: -4,
+      lichessJudgment: "Blunder",
+      isTradeBlunder: false,
+      isBestTrade: false,
+      isBestCapture: true,
+    });
+    expect(events.map((e) => e.pattern_type)).toContain("hanging_piece");
+  });
+});
+
+describe("tradeAnalyzer", () => {
+  test("classifies trade types accurately", () => {
+    expect(classifyTradeType("q", "q")).toBe("queen_trade");
+    expect(classifyTradeType("b", "n")).toBe("bishop_for_knight");
+    expect(classifyTradeType("n", "b")).toBe("knight_for_bishop");
+    expect(classifyTradeType("r", "b")).toBe("exchange_sacrifice");
+    expect(classifyTradeType("r", "r")).toBe("rook_trade");
+  });
+
+  test("detects trade sequence and recapture", () => {
+    const { trades } = analyzeTradesForGame(
+      "g1",
+      "test_player1",
+      "blitz",
+      "white",
+      "win",
+      Date.now(),
+      [
+        {
+          ply: 10,
+          color: "white",
+          san: "Bxf6",
+          uci: "g5f6",
+          from: "g5",
+          to: "f6",
+          piece: "b",
+          captured: "n",
+          fenBefore: "rnbqkb1r/ppp2ppp/5n2/4p1B1/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 4",
+          phase: "opening",
+          evalBeforeCp: 50,
+          evalAfterCp: 10,
+          bestSan: "Nc3",
+          bestUci: "b1c3",
+          materialWhiteBefore: 39,
+          materialBlackBefore: 39,
+        },
+        {
+          ply: 11,
+          color: "black",
+          san: "Qxf6",
+          uci: "d8f6",
+          from: "d8",
+          to: "f6",
+          piece: "q",
+          captured: "b",
+          fenBefore: "rnbqkb1r/ppp2ppp/5B2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 0 4",
+          phase: "opening",
+          evalBeforeCp: 10,
+          evalAfterCp: -30,
+          bestSan: "gxf6",
+          bestUci: "g7f6",
+          materialWhiteBefore: 39,
+          materialBlackBefore: 36,
+        },
+      ],
+      true
+    );
+    expect(trades.length).toBe(1);
+    expect(trades[0].trade_type).toBe("bishop_for_knight");
+    expect(trades[0].recapture_san).toBe("Qxf6");
+    expect(trades[0].quality).toBe("bad");
+  });
+});
+
+describe("gameAnalyzer", () => {
+  test("replays a Lichess game payload end-to-end", () => {
+    const raw: LichessGameRaw = {
+      id: "demo1234",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "mate",
+      players: {
+        white: {
+          user: { name: "Opponent", id: "opponent" },
+          rating: 1200,
+          ratingDiff: 6,
+        },
+        black: {
+          user: { name: "Test_Player1", id: "test_player1" },
+          rating: 1180,
+          ratingDiff: -6,
+        },
+      },
+      winner: "white",
+      opening: { eco: "C20", name: "King's Pawn Game", ply: 2 },
+      moves: "e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#",
+      clocks: [18000, 18000, 17900, 17800, 17700, 17500, 17400],
+      clock: { initial: 180, increment: 0 },
+      analysis: [
+        { eval: 20 },
+        { eval: 25 },
+        { eval: -50 },
+        { eval: -40 },
+        { eval: -60 },
+        { mate: 1, best: "g7g6", variation: "g6 Qf3 Nf6", judgment: { name: "Blunder", comment: "Checkmate is now unavoidable." } },
+      ],
+    };
+
+    const res = analyzeGame(raw, "Test_Player1");
+    expect(res).not.toBeNull();
+    expect(res!.game.user_color).toBe("black");
+    expect(res!.game.result).toBe("loss");
+    expect(res!.game.has_analysis).toBe(1);
+    expect(res!.analyzed.moves.length).toBe(7);
+    expect(res!.game.blunders).toBeGreaterThanOrEqual(1);
+    expect(res!.analyzed.moves[6].san).toBe("Qxf7#");
+    expect(res!.analyzed.moves[6].mateAfter).toBe(1);
+    expect(res!.patternEvents.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("skips non-standard variants cleanly", () => {
+    const raw: LichessGameRaw = {
+      id: "var1",
+      rated: true,
+      variant: "threeCheck",
+      speed: "blitz",
+      perf: "threeCheck",
+      createdAt: 1,
+      lastMoveAt: 2,
+      status: "mate",
+      players: { white: { rating: 1200 }, black: { rating: 1200 } },
+      moves: "e4 e5",
+    };
+    expect(analyzeGame(raw, "Test_Player1")).toBeNull();
+  });
+});
+
+describe("great move, clock presets & security validators", () => {
+  test("classifies punishing an opponent blunder as great", () => {
+    const cls = classifyMove({
+      ply: 16,
+      openingPly: 6,
+      winPctBefore: 72,
+      winPctAfter: 72,
+      winPctLoss: 0,
+      cpLoss: 0,
+      cpBeforeForMover: 220,
+      cpAfterForMover: 220,
+      mateBeforeForMover: null,
+      mateAfterForMover: null,
+      isBestMatch: true,
+      isSacrifice: false,
+      isOnlyGoodMove: false,
+      foundCriticalPunishment: true,
+      lichessJudgment: null,
+    });
+    expect(cls).toBe("great");
+  });
+
+  test("formats sub-minute clock presets cleanly", () => {
+    expect(formatClockPreset(15, 0)).toBe("¼+0");
+    expect(formatClockPreset(30, 0)).toBe("½+0");
+    expect(formatClockPreset(45, 1)).toBe("¾+1");
+    expect(formatClockPreset(180, 2)).toBe("3+2");
+  });
+
+  test("security validators accept valid inputs and reject injections", () => {
+    expect(validateUsername("Test_Player1")).toBe("Test_Player1");
+    expect(validateUsername("../etc/passwd")).toBeNull();
+    expect(validateGameId("nCuJYW4o")).toBe("nCuJYW4o");
+    expect(validateGameId("short")).toBeNull();
+    expect(validateFenInput("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")).toBeTruthy();
+    expect(validateFenInput("invalid fen; DROP TABLE")).toBeNull();
+    expect(escapeLike("100%_test\\x")).toBe("100\\%\\_test\\\\x");
+    const san = sanitizeSubmittedAnalysis([{ eval: 99999, best: "e2e4", variation: "e4 <b>x</b>" }]);
+    expect(san.ok).toBe(true);
+    if (san.ok) {
+      expect(san.data[0].eval).toBe(10000);
+      expect(san.data[0].variation).toBe("e4 bx/b");
+    }
+  });
+});
+
+describe("analysis engine v2 improvements", () => {
+  test("getPieceAtFenSquare parses squares accurately without chess.js", () => {
+    const startFen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+    expect(getPieceAtFenSquare(startFen, "e4")).toEqual({ type: "p", color: "w" });
+    expect(getPieceAtFenSquare(startFen, "e2")).toBeNull();
+    expect(getPieceAtFenSquare(startFen, "e8")).toEqual({ type: "k", color: "b" });
+    expect(getPieceAtFenSquare(startFen, "a1")).toEqual({ type: "r", color: "w" });
+    expect(getPieceAtFenSquare(startFen, "h8")).toEqual({ type: "r", color: "b" });
+    expect(getPieceAtFenSquare(startFen, "z9")).toBeNull();
+  });
+
+  test("computeOverallAccuracy uses volatility-weighted blending when winPcts are provided", () => {
+    const accs = [98, 98, 98, 98, 15, 98];
+    const flatWinPcts = [
+      { before: 50, after: 50 },
+      { before: 50, after: 50 },
+      { before: 50, after: 50 },
+      { before: 50, after: 50 },
+      { before: 50, after: 50 },
+      { before: 50, after: 50 },
+    ];
+    const volatileWinPcts = [
+      { before: 50, after: 50 },
+      { before: 50, after: 51 },
+      { before: 51, after: 50 },
+      { before: 50, after: 50 },
+      { before: 80, after: 20 },
+      { before: 20, after: 20 },
+    ];
+    const flatAcc = computeOverallAccuracy(accs, flatWinPcts)!;
+    const volatileAcc = computeOverallAccuracy(accs, volatileWinPcts)!;
+    expect(volatileAcc).toBeLessThan(flatAcc);
+    expect(computeOverallAccuracy(accs)).not.toBeNull();
+  });
+
+  test("detects Legal's Mate indirect sacrifice as brilliant, and does not tag plain checkmate as brilliant", () => {
+    const legalRaw: LichessGameRaw = {
+      id: "legal001",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "C41", name: "Philidor Defense", ply: 4 },
+      moves: "e4 e5 Nf3 d6 Bc4 Bg4 Nc3 g6 Nxe5",
+      analysis: [
+        { eval: 20 },
+        { eval: 25 },
+        { eval: 30 },
+        { eval: 45 },
+        { eval: 50 },
+        { eval: 60 },
+        { eval: 65 },
+        { eval: 400 },
+        { eval: 410, best: "f3e5" },
+      ],
+    };
+    const legalRes = analyzeGame(legalRaw, "Hero")!;
+    // Ply 8 is Nxe5, sacrificing the undefended queen on d1 to Bxd1!
+    expect(legalRes.analyzed.moves[8].classification).toBe("brilliant");
+
+    // Verify a mate-in-1 move without sacrificing material is NOT brilliant
+    const mateRaw: LichessGameRaw = {
+      id: "mate0001",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "mate",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "C20", name: "King's Pawn Game", ply: 2 },
+      moves: "e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#",
+      analysis: [
+        { eval: 20 },
+        { eval: 25 },
+        { eval: -50 },
+        { eval: -40 },
+        { eval: -60 },
+        { mate: 1, best: "g7g6" },
+        { mate: 1, best: "h5f7" },
+      ],
+    };
+    const mateRes = analyzeGame(mateRaw, "Hero")!;
+    expect(mateRes.analyzed.moves[6].classification).not.toBe("brilliant");
+    expect(["best", "great"]).toContain(mateRes.analyzed.moves[6].classification!);
+  });
+
+  test("detects queen fork against king and undefended minor piece", () => {
+    // From a4, Queen checks e8 on the a4-e8 diagonal and attacks undefended Bishop on f4 along rank 4
+    const fen = "4k3/8/8/8/5b2/8/8/3QK3 w - - 0 1";
+    const events = detectPatternsForMove({
+      gameId: "qf1",
+      usernameLower: "u",
+      speed: "blitz",
+      userColor: "white",
+      createdAt: Date.now(),
+      ply: 32,
+      phase: "endgame",
+      fenBefore: fen,
+      fenAfter: "4k3/8/8/8/5b2/8/8/3Q1K2 b - - 1 1",
+      playedSan: "Kf1",
+      playedUci: "e1f1",
+      playedFrom: "e1",
+      playedTo: "f1",
+      playedPiece: "k",
+      playedCaptured: null,
+      bestSan: "Qa4+",
+      bestUci: "d1a4",
+      variation: "Qa4+",
+      variationMovesSan: ["Qa4+"],
+      evalBeforeCp: 550,
+      evalAfterCp: 120,
+      mateBefore: null,
+      mateAfter: null,
+      cpLoss: 430,
+      winPctLoss: 30,
+      clockRemainingSec: 60,
+      clockInitialSec: 180,
+      materialDiffBefore: 6,
+      lichessJudgment: "Blunder",
+      isTradeBlunder: false,
+      isBestTrade: false,
+      isBestCapture: false,
+    });
+    expect(events.map((e) => e.pattern_type)).toContain("missed_fork");
+  });
+
+  test("detects outnumbered hanging piece (2 legal attackers vs 1 defender)", () => {
+    // White knight on d4 defended only by queen on d1, legally attacked by Black knight on f5 and queen on d8
+    // Playing a3 leaves d4 outnumbered (2 vs 1) without hanging the moved piece itself
+    const events = detectPatternsForMove({
+      gameId: "out1",
+      usernameLower: "u",
+      speed: "blitz",
+      userColor: "white",
+      createdAt: Date.now(),
+      ply: 20,
+      phase: "middlegame",
+      fenBefore: "3qk3/8/8/5n2/3N4/8/P7/3QK3 w - - 0 1",
+      fenAfter: "3qk3/8/8/5n2/3N4/P7/8/3QK3 b - - 0 1",
+      playedSan: "a3",
+      playedUci: "a2a3",
+      playedFrom: "a2",
+      playedTo: "a3",
+      playedPiece: "p",
+      playedCaptured: null,
+      bestSan: "Nxf5",
+      bestUci: "d4f5",
+      variation: "Nxf5",
+      variationMovesSan: ["Nxf5"],
+      evalBeforeCp: 350,
+      evalAfterCp: -320,
+      mateBefore: null,
+      mateAfter: null,
+      cpLoss: 670,
+      winPctLoss: 55,
+      clockRemainingSec: 60,
+      clockInitialSec: 180,
+      materialDiffBefore: 1,
+      lichessJudgment: "Blunder",
+      isTradeBlunder: false,
+      isBestTrade: false,
+      isBestCapture: true,
+    });
+    const hanging = events.find((e) => e.pattern_type === "hanging_piece");
+    expect(hanging).toBeDefined();
+    expect(hanging!.explanation).toContain("outnumbered");
+  });
+
+  test("classifies sharp speculative move as interesting (!?)", () => {
+    const cls = classifyMove({
+      ply: 18,
+      openingPly: 6,
+      winPctBefore: 56,
+      winPctAfter: 51.8,
+      winPctLoss: 4.2,
+      cpLoss: 45,
+      cpBeforeForMover: 40,
+      cpAfterForMover: -5,
+      mateBeforeForMover: null,
+      mateAfterForMover: null,
+      isBestMatch: false,
+      isSacrifice: false,
+      isOnlyGoodMove: false,
+      isInterestingCandidate: true,
+      lichessJudgment: null,
+    });
+    expect(cls).toBe("interesting");
+  });
+});
