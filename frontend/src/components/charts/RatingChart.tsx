@@ -16,10 +16,10 @@ import type { RatingPoint } from "@/lib/types";
 
 const SPEED_COLORS: Record<string, string> = {
   bullet: "#f59e0b",
-  blitz: "#3b82f6",
-  rapid: "#22c55e",
-  classical: "#a855f7",
-  ultraBullet: "#ef4444",
+  blitz: "#1a5cff",
+  rapid: "#22a447",
+  classical: "#8b5cf6",
+  ultraBullet: "#f4525f",
 };
 
 function RatingChartInner({
@@ -103,7 +103,8 @@ function RatingChartInner({
             contentStyle={{
               backgroundColor: "var(--popover)",
               border: "1px solid var(--border)",
-              borderRadius: 8,
+              borderRadius: 14,
+              boxShadow: "0 12px 32px -12px rgba(0,0,0,0.28)",
               fontSize: 12,
               color: "var(--popover-foreground)",
             }}

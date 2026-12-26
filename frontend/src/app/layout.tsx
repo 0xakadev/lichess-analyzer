@@ -22,7 +22,7 @@ const DEFAULT_DESC =
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f7f7" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
   ],
 };
@@ -99,11 +99,11 @@ export default async function RootLayout({
           <div className="min-h-screen flex flex-col md:flex-row">
             <div className="flex-1 min-w-0 flex flex-col min-h-screen">
               <SyncBanner />
-              <main id="main-content" className="flex-1 w-full max-w-[1520px] mx-auto px-3 sm:px-5 py-3">
+              <main id="main-content" className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4">
                 {children}
               </main>
-              <footer className="border-t border-border py-3 px-4 text-[11px] text-muted-foreground mt-4">
-                <div className="max-w-[1520px] mx-auto flex items-center justify-center">
+              <footer className="border-t border-border py-3.5 px-4 text-[11px] text-muted-foreground mt-4">
+                <div className="max-w-[1440px] mx-auto flex items-center justify-center">
                   <span>© {new Date().getFullYear()} lichess.coach. All rights reserved.</span>
                 </div>
               </footer>

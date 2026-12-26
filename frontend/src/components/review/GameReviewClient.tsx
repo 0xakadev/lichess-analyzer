@@ -547,7 +547,7 @@ export function GameReviewClient({
             className={`w-3.5 h-3.5 rounded-sm border shrink-0 ${
               color === "white"
                 ? "bg-white border-neutral-400 dark:bg-[#f4f4f5] dark:border-border"
-                : "bg-neutral-900 border-border"
+                : "bg-neutral-900 border-neutral-600 dark:bg-[#141414] dark:border-neutral-400/70"
             }`}
           />
           <span className="font-semibold text-sm truncate">{name}</span>
@@ -596,10 +596,10 @@ export function GameReviewClient({
 
   const boardCardClass =
     settings.boardBorder === "framed"
-      ? "rounded-[6px] p-[3px] gap-[3px] border border-border bg-card shadow-sm flex items-stretch"
+      ? "rounded-[16px] p-[4px] gap-[4px] border border-border bg-panel dark:bg-[#161616] shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_40px_-20px_rgba(0,0,0,0.75)] flex items-stretch"
       : settings.boardBorder === "minimal"
-        ? "rounded-[4px] overflow-hidden border border-border bg-card shadow-none flex items-stretch"
-        : "rounded-[5px] overflow-hidden border border-black/15 dark:border-white/15 bg-card shadow-sm dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] flex items-stretch";
+        ? "rounded-[12px] overflow-hidden border border-border bg-card shadow-none flex items-stretch"
+        : "rounded-[14px] overflow-hidden border border-border bg-card shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] dark:shadow-[0_18px_42px_-18px_rgba(0,0,0,0.78)] flex items-stretch";
 
   return (
     <div className="max-w-[1260px] mx-auto w-full">

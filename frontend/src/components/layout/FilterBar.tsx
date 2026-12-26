@@ -50,7 +50,7 @@ export function FilterBar({
           <div
             role="group"
             aria-label="Time control"
-            className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+            className="flex items-center gap-0.5 bg-panel dark:bg-[#141414] border border-border rounded-full p-1"
           >
             {SPEEDS.map((s) => {
               const active = filters.speed === s.value;
@@ -61,9 +61,9 @@ export function FilterBar({
                   aria-pressed={active}
                   onClick={() => setFilters((f) => ({ ...f, speed: s.value }))}
                   className={cn(
-                    "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                    "px-2.5 py-1 rounded-full text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
                     active
-                      ? "bg-accent text-accent-foreground font-medium shadow-xs"
+                      ? "bg-card dark:bg-[#262626] text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -78,7 +78,7 @@ export function FilterBar({
           <div
             role="group"
             aria-label="Piece color"
-            className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+            className="flex items-center gap-0.5 bg-panel dark:bg-[#141414] border border-border rounded-full p-1"
           >
             {COLORS.map((c) => {
               const active = filters.color === c.value;
@@ -89,9 +89,9 @@ export function FilterBar({
                   aria-pressed={active}
                   onClick={() => setFilters((f) => ({ ...f, color: c.value }))}
                   className={cn(
-                    "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                    "px-2.5 py-1 rounded-full text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
                     active
-                      ? "bg-accent text-accent-foreground font-medium shadow-xs"
+                      ? "bg-card dark:bg-[#262626] text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -105,7 +105,7 @@ export function FilterBar({
         <div
           role="group"
           aria-label="Date range"
-          className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+          className="flex items-center gap-0.5 bg-panel dark:bg-[#141414] border border-border rounded-full p-1"
         >
           {DAYS.map((d) => {
             const active = filters.days === d.value;
@@ -116,9 +116,9 @@ export function FilterBar({
                 aria-pressed={active}
                 onClick={() => setFilters((f) => ({ ...f, days: d.value }))}
                 className={cn(
-                  "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                  "px-2.5 py-1 rounded-full text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
                   active
-                    ? "bg-accent text-accent-foreground font-medium shadow-xs"
+                    ? "bg-card dark:bg-[#262626] text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >

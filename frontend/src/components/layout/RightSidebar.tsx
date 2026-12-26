@@ -70,7 +70,7 @@ export function RightSidebar() {
   return (
     <>
       {/* Mobile Top Bar (< md) */}
-      <header className="md:hidden order-first sticky top-0 z-40 h-12 bg-card/95 dark:bg-background/95 border-b border-border px-3 flex items-center justify-between gap-2 backdrop-blur-md">
+      <header className="md:hidden order-first sticky top-0 z-40 h-12 bg-white/82 dark:bg-[#161616]/82 border-b border-border px-3 flex items-center justify-between gap-2 backdrop-blur-md">
         <Link href="/" className="flex items-center gap-2 shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="lichess.coach" className="w-6 h-6 rounded-[5px] shrink-0" />
@@ -164,14 +164,15 @@ export function RightSidebar() {
                       aria-current={active ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
-                        "flex items-center gap-2.5 px-2.5 py-2.5 rounded-md text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                        "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
-                          ? "bg-accent text-accent-foreground"
+                          ? "bg-sidebar-accent text-foreground font-semibold"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                       )}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span>{label}</span>
+                      <span className="flex-1">{label}</span>
+                      {active && <span className="w-1.5 h-1.5 rounded-full bg-[#1a5cff] shrink-0" />}
                     </Link>
                   );
                 })}
@@ -271,15 +272,18 @@ export function RightSidebar() {
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex items-center rounded-md text-xs font-medium transition-colors whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                    collapsed ? "justify-center h-9 w-full" : "gap-2.5 px-2.5 py-2",
+                    "flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    collapsed ? "justify-center h-9 w-full" : "gap-2.5 px-3 py-2",
                     active
-                      ? "bg-accent text-accent-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                      ? "bg-sidebar-accent text-foreground font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
+                      : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60"
                   )}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  {!collapsed && <span>{label}</span>}
+                  {!collapsed && <span className="flex-1">{label}</span>}
+                  {!collapsed && active && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1a5cff] shrink-0" />
+                  )}
                 </Link>
               );
             })}

@@ -132,6 +132,15 @@ export function OverviewClient({
                     g.result === "win" ? "success" : g.result === "loss" ? "destructive" : "secondary"
                   }
                 >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      g.result === "win"
+                        ? "bg-[#22a447]"
+                        : g.result === "loss"
+                          ? "bg-[#f4525f]"
+                          : "bg-muted-foreground/60"
+                    }`}
+                  />
                   {g.result === "win" ? "Win" : g.result === "loss" ? "Loss" : "Draw"}
                 </Badge>
                 {g.status === "mate" && (
@@ -190,15 +199,28 @@ export function OverviewClient({
     <div>
       <PageHeader title="Overview" subtitle="Ratings, accuracy, and top fixes." />
 
-      {/* Profile Header */}
-      <div className="rounded-xl border border-border bg-card/70 px-4 py-3 mb-3 flex flex-wrap items-center justify-between gap-3">
+      {/* Profile Header — Cited Concentric Bento Strip */}
+      <div className="cited-bento px-4 sm:px-5 py-3.5 mb-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-lg bg-secondary border border-border flex items-center justify-center text-2xl text-brand">
-            ♚
+          <div className="cited-inner-card w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0 p-1.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/pieces/staunty/bK.svg"
+              alt=""
+              className="w-full h-full object-contain dark:hidden"
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/pieces/staunty/wK.svg"
+              alt=""
+              className="w-full h-full object-contain hidden dark:block"
+            />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="font-heading text-xl font-bold tracking-tight">{data?.username ?? username}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-heading text-xl sm:text-2xl font-semibold tracking-[-0.04em] leading-none">
+                {data?.username ?? username}
+              </h2>
               {data?.profile?.profile?.flag && (
                 <Badge variant="secondary">{data.profile.profile.flag}</Badge>
               )}
@@ -206,19 +228,22 @@ export function OverviewClient({
                 href={`https://lichess.org/@/${encodeURIComponent(data?.username ?? username)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                className="text-xs text-[#1a5cff] dark:text-[#78a6ff] hover:underline inline-flex items-center gap-1 font-medium"
               >
                 Lichess <ExternalLink className="w-3 h-3" />
               </a>
             </div>
-            <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 tabular-nums">
-              <span>{data?.totalSyncedGames ?? 0} games analyzed</span>
+            <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#22a447] shrink-0" />
+                {data?.totalSyncedGames ?? 0} games analyzed
+              </span>
               {data?.profile?.playTime?.total ? (
                 <span>Playtime: {playTimeHours(data.profile.playTime.total)}</span>
               ) : null}
               {data?.profile?.perfs?.puzzle ? (
                 <span>
-                  Puzzle: <strong className="text-foreground">{data.profile.perfs.puzzle.rating}</strong>
+                  Puzzle: <strong className="text-foreground font-semibold">{data.profile.perfs.puzzle.rating}</strong>
                 </span>
               ) : null}
               {data?.lastSyncedAt ? <span>Synced {formatRelativeDate(data.lastSyncedAt)}</span> : null}
@@ -235,7 +260,7 @@ export function OverviewClient({
           </Button>
           <Button variant="outline" asChild>
             <Link href="/losses">
-              <ShieldAlert className="w-3.5 h-3.5 text-red-500" />
+              <ShieldAlert className="w-3.5 h-3.5 text-[#f4525f]" />
               Loss autopsy
             </Link>
           </Button>
@@ -279,8 +304,8 @@ export function OverviewClient({
 
       {data && s && data.totalSyncedGames > 0 && (
         <>
-          {/* Per-Speed Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+          {/* Per-Speed Metric Cards — Cited Concentric Bento Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3.5">
             {["bullet", "blitz", "rapid", "classical"].map((sp) => {
               const row = data.bySpeed.find((x) => x.speed === sp);
               const prof = data.profile?.perfs?.[sp];
@@ -290,21 +315,21 @@ export function OverviewClient({
                 <Link
                   key={sp}
                   href={`/reports?speed=${sp}`}
-                  className="block rounded-xl focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  className="block rounded-[24px] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
-                  <Card className="ui-card-interactive h-full">
-                    <CardContent className="p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <div className="cited-bento ui-card-interactive h-full p-3.5 flex flex-col justify-between gap-3">
+                    <div className="cited-inner-card px-3 py-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                           {SPEED_ICONS[sp]}
                           {speedLabel(sp)}
                         </div>
                         {prog !== 0 && (
                           <span
-                            className={`text-[11px] font-semibold tabular-nums ${
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                               prog > 0
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-red-600 dark:text-red-400"
+                                ? "bg-[#22a447]/12 text-[#1d7a37] dark:text-[#6fdc8c]"
+                                : "bg-[#f4525f]/14 text-[#b4232f] dark:text-[#f79ca3]"
                             }`}
                           >
                             {prog > 0 ? "+" : ""}
@@ -312,60 +337,75 @@ export function OverviewClient({
                           </span>
                         )}
                       </div>
-                      <div className="font-heading text-2xl font-bold tabular-nums mb-1">{rating}</div>
                       {row ? (
-                        <>
-                          <div className="text-[11px] text-muted-foreground mb-2 tabular-nums">
-                            {row.games} games · {row.winRate}% W
-                            {row.avgAccuracy !== null ? ` · ${row.avgAccuracy}% acc` : ""}
-                          </div>
-                          <BarBreakdown wins={row.wins} draws={row.draws} losses={row.losses} height={5} />
-                        </>
+                        <BarBreakdown wins={row.wins} draws={row.draws} losses={row.losses} height={5} />
+                      ) : (
+                        <div className="h-[5px] rounded-full bg-muted" />
+                      )}
+                    </div>
+                    <div className="px-0.5">
+                      <div className="font-heading text-[2rem] leading-none font-semibold tracking-[-0.045em] tabular-nums text-foreground mb-1.5">
+                        {rating}
+                      </div>
+                      {row ? (
+                        <div className="text-[11px] text-muted-foreground tabular-nums">
+                          {row.games} games · {row.winRate}% W
+                          {row.avgAccuracy !== null ? ` · ${row.avgAccuracy}% acc` : ""}
+                        </div>
                       ) : (
                         <div className="text-[11px] text-muted-foreground">No games in current filter</div>
                       )}
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
                 </Link>
               );
             })}
           </div>
 
-          {/* Priority Improvement Insights */}
+          {/* Priority Improvement Insights — Cited Bento Tiles */}
           {data.insights.length > 0 && (
-            <div className="mb-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground mb-2">
-                <AlertTriangle className="w-3.5 h-3.5 text-brand" />
+            <div className="mb-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-foreground mb-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#1a5cff]" />
                 Priority fixes
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 {data.insights.map((ins) => {
-                  const borderTone =
+                  const dotTone =
                     ins.tone === "danger"
-                      ? "border-l-red-500"
+                      ? "bg-[#f4525f]"
                       : ins.tone === "warning"
-                        ? "border-l-brand"
-                        : "border-l-blue-500";
+                        ? "bg-amber-500"
+                        : "bg-[#1a5cff]";
+                  const pillTone =
+                    ins.tone === "danger"
+                      ? "bg-[#f4525f]/12 text-[#b4232f] dark:text-[#f79ca3]"
+                      : ins.tone === "warning"
+                        ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                        : "bg-[#1a5cff]/10 text-[#1a5cff] dark:text-[#78a6ff]";
                   return (
                     <Link
                       key={ins.id}
                       href={ins.href}
-                      className="block rounded-xl focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="block rounded-[24px] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     >
-                      <Card className={`ui-card-interactive h-full border-l-[3px] ${borderTone}`}>
-                        <CardContent className="p-4 h-full flex flex-col justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-semibold text-brand mb-1 tabular-nums">
-                              {ins.stat}
-                            </div>
-                            <h3 className="font-heading text-sm font-semibold leading-snug mb-1">{ins.title}</h3>
-                            <p className="text-xs text-muted-foreground leading-relaxed">{ins.description}</p>
+                      <div className="cited-bento ui-card-interactive h-full p-4 flex flex-col justify-between gap-3">
+                        <div>
+                          <div
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold mb-2.5 tabular-nums ${pillTone}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotTone}`} />
+                            {ins.stat}
                           </div>
-                          <div className="text-[11px] text-blue-600 dark:text-blue-400 font-medium">
-                            Review pattern
-                          </div>
-                        </CardContent>
-                      </Card>
+                          <h3 className="font-heading text-sm font-semibold tracking-[-0.025em] leading-snug mb-1 text-foreground">
+                            {ins.title}
+                          </h3>
+                          <p className="text-xs text-muted-foreground leading-relaxed">{ins.description}</p>
+                        </div>
+                        <div className="text-[11px] text-[#1a5cff] dark:text-[#78a6ff] font-medium">
+                          Review pattern
+                        </div>
+                      </div>
                     </Link>
                   );
                 })}
@@ -373,115 +413,118 @@ export function OverviewClient({
             </div>
           )}
 
-          {/* Main Charts Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-3">
+          {/* Main Charts Row — Featuring Signature Cited High-Contrast Obsidian Card */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-3.5">
             <ExpandablePanel
               title="Rating Progression"
               subtitle="Click a point to review"
-              icon={<TrendingUp className="w-3.5 h-3.5 text-brand" />}
+              icon={<TrendingUp className="w-3.5 h-3.5 text-[#1a5cff]" />}
               className="lg:col-span-2"
               expandedContent={<RatingChart data={data.ratingHistory} height={460} />}
             >
-              <RatingChart data={data.ratingHistory} height={190} />
+              <RatingChart data={data.ratingHistory} height={210} />
             </ExpandablePanel>
 
-            <ExpandablePanel
-              title="Accuracy & Move Quality"
-              icon={<BarChart3 className="w-3.5 h-3.5 text-blue-500" />}
-            >
-              <div className="flex-1 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="grid grid-cols-2 gap-2 mb-2.5">
-                    <div className="rounded-lg bg-secondary/70 border border-border p-2 text-center">
-                      <div className="text-[11px] text-muted-foreground">Average accuracy</div>
-                      <div className="font-heading text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {s.avgAccuracy !== null ? `${s.avgAccuracy}%` : "—"}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-secondary/70 border border-border p-2 text-center">
-                      <div className="text-[11px] text-muted-foreground">Average ACPL</div>
-                      <div className="font-heading text-lg font-bold tabular-nums">{s.avgAcpl ?? "—"}</div>
-                    </div>
+            <div className="cited-bento-dark p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#9a9a9a]">
+                    <BarChart3 className="w-3.5 h-3.5 text-[#1a5cff]" />
+                    <span>Accuracy &amp; Move Quality</span>
                   </div>
-
-                  <div className="space-y-2">
-                    {[
-                      { label: "Opening", val: s.avgOpeningAcc, cls: "bg-amber-500" },
-                      { label: "Middlegame", val: s.avgMiddlegameAcc, cls: "bg-blue-500" },
-                      { label: "Endgame", val: s.avgEndgameAcc, cls: "bg-emerald-500" },
-                    ].map((ph) => (
-                      <div key={ph.label}>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-muted-foreground">{ph.label}</span>
-                          <span className="tabular-nums font-medium">
-                            {ph.val !== null ? `${ph.val}%` : "—"}
-                          </span>
-                        </div>
-                        <Progress value={ph.val ?? 0} indicatorClassName={ph.cls} />
-                      </div>
-                    ))}
-                  </div>
+                  <span className="inline-flex items-center rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-mono text-[#c9c9c9] tabular-nums">
+                    ACPL {s.avgAcpl ?? "—"}
+                  </span>
                 </div>
 
-                <div className="border-t border-border pt-2.5">
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 text-center text-[11px]">
-                    {(
-                      [
-                        { cls: "brilliant", short: "Bril", count: s.brilliants },
-                        { cls: "great", short: "Great", count: s.greats },
-                        { cls: "best", short: "Best", count: s.bests ?? 0 },
-                        { cls: "excellent", short: "Excel", count: s.excellents ?? 0 },
-                        { cls: "good", short: "Good", count: s.goods ?? 0 },
-                        { cls: "book", short: "Book", count: s.books ?? 0 },
-                      ] as { cls: MoveClassification; short: string; count: number }[]
-                    ).map((item) => (
-                      <div
-                        key={item.cls}
-                        className="bg-muted/60 rounded-md py-1 px-0.5 flex flex-col items-center gap-0.5"
-                        title={BADGE_CONFIG[item.cls].label}
-                      >
-                        <MoveBadge classification={item.cls} size="xs" showLabel={false} />
-                        <div
-                          className="font-bold tabular-nums leading-tight"
-                          style={{ color: BADGE_CONFIG[item.cls].color }}
-                        >
-                          {item.count}
-                        </div>
-                        <div className="text-[9px] text-muted-foreground leading-none">{item.short}</div>
+                <div className="flex items-baseline gap-2.5 mb-3.5">
+                  <div className="font-heading text-[2.5rem] leading-none font-semibold tracking-[-0.045em] tabular-nums text-white">
+                    {s.avgAccuracy !== null ? `${s.avgAccuracy}%` : "—"}
+                  </div>
+                  <span className="text-xs font-medium text-[#6fdc8c]">average accuracy</span>
+                </div>
+
+                <div className="space-y-2">
+                  {[
+                    { label: "Opening", val: s.avgOpeningAcc, cls: "bg-[#f59e0b]" },
+                    { label: "Middlegame", val: s.avgMiddlegameAcc, cls: "bg-[#1a5cff]" },
+                    { label: "Endgame", val: s.avgEndgameAcc, cls: "bg-[#22a447]" },
+                  ].map((ph) => (
+                    <div key={ph.label}>
+                      <div className="flex justify-between text-[11px] mb-1">
+                        <span className="text-[#9a9a9a]">{ph.label}</span>
+                        <span className="tabular-nums font-medium text-[#ededed]">
+                          {ph.val !== null ? `${ph.val}%` : "—"}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-4 gap-1 text-center text-[11px] mt-1">
-                    {(
-                      [
-                        { cls: "inaccuracy", short: "Inacc", count: s.inaccuracies },
-                        { cls: "mistake", short: "Mist", count: s.mistakes },
-                        { cls: "miss", short: "Miss", count: s.misses },
-                        { cls: "blunder", short: "Blund", count: s.blunders },
-                      ] as { cls: MoveClassification; short: string; count: number }[]
-                    ).map((item) => (
-                      <div
-                        key={item.cls}
-                        className="bg-muted/60 rounded-md py-1 px-0.5 flex flex-col items-center gap-0.5"
-                        title={BADGE_CONFIG[item.cls].label}
-                      >
-                        <MoveBadge classification={item.cls} size="xs" showLabel={false} />
-                        <div
-                          className="font-bold tabular-nums leading-tight"
-                          style={{ color: BADGE_CONFIG[item.cls].color }}
-                        >
-                          {item.count}
-                        </div>
-                        <div className="text-[9px] text-muted-foreground leading-none">{item.short}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="text-[10px] text-muted-foreground mt-1.5 text-center tabular-nums">
-                    {s.analyzedCount} of {s.total} games analyzed · {totalBad} total errors
-                  </div>
+                      <Progress
+                        value={ph.val ?? 0}
+                        className="bg-[#2a2a2a]"
+                        indicatorClassName={ph.cls}
+                      />
+                    </div>
+                  ))}
                 </div>
               </div>
-            </ExpandablePanel>
+
+              <div className="border-t border-white/[0.09] pt-3">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 text-center text-[11px]">
+                  {(
+                    [
+                      { cls: "brilliant", short: "Bril", count: s.brilliants },
+                      { cls: "great", short: "Great", count: s.greats },
+                      { cls: "best", short: "Best", count: s.bests ?? 0 },
+                      { cls: "excellent", short: "Excel", count: s.excellents ?? 0 },
+                      { cls: "good", short: "Good", count: s.goods ?? 0 },
+                      { cls: "book", short: "Book", count: s.books ?? 0 },
+                    ] as { cls: MoveClassification; short: string; count: number }[]
+                  ).map((item) => (
+                    <div
+                      key={item.cls}
+                      className="bg-white/[0.05] ring-1 ring-white/[0.07] rounded-[11px] py-1.5 px-0.5 flex flex-col items-center gap-0.5"
+                      title={BADGE_CONFIG[item.cls].label}
+                    >
+                      <MoveBadge classification={item.cls} size="xs" showLabel={false} />
+                      <div
+                        className="font-bold tabular-nums leading-tight"
+                        style={{ color: BADGE_CONFIG[item.cls].color }}
+                      >
+                        {item.count}
+                      </div>
+                      <div className="text-[9px] text-[#9a9a9a] leading-none">{item.short}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-center text-[11px] mt-1.5">
+                  {(
+                    [
+                      { cls: "inaccuracy", short: "Inacc", count: s.inaccuracies },
+                      { cls: "mistake", short: "Mist", count: s.mistakes },
+                      { cls: "miss", short: "Miss", count: s.misses },
+                      { cls: "blunder", short: "Blund", count: s.blunders },
+                    ] as { cls: MoveClassification; short: string; count: number }[]
+                  ).map((item) => (
+                    <div
+                      key={item.cls}
+                      className="bg-white/[0.05] ring-1 ring-white/[0.07] rounded-[11px] py-1.5 px-0.5 flex flex-col items-center gap-0.5"
+                      title={BADGE_CONFIG[item.cls].label}
+                    >
+                      <MoveBadge classification={item.cls} size="xs" showLabel={false} />
+                      <div
+                        className="font-bold tabular-nums leading-tight"
+                        style={{ color: BADGE_CONFIG[item.cls].color }}
+                      >
+                        {item.count}
+                      </div>
+                      <div className="text-[9px] text-[#9a9a9a] leading-none">{item.short}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-[10px] text-[#9a9a9a] mt-2 text-center tabular-nums">
+                  {s.analyzedCount} of {s.total} games analyzed · {totalBad} total errors
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Recent Games Table */}

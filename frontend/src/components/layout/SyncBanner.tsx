@@ -21,7 +21,7 @@ export function SyncBanner() {
       <div
         role="status"
         aria-live="polite"
-        className="ui-banner-enter bg-card border-b border-brand/35"
+        className="ui-banner-enter bg-panel/85 dark:bg-[#131313]/90 backdrop-blur-md border-b border-[#1a5cff]/30"
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-3 text-xs">
           <Loader2 className="w-4 h-4 animate-spin text-brand shrink-0" />
@@ -60,10 +60,10 @@ export function SyncBanner() {
       <div
         role={isErr ? "alert" : "status"}
         aria-live={isErr ? "assertive" : "polite"}
-        className={`ui-banner-enter border-b ${
+        className={`ui-banner-enter border-b backdrop-blur-md ${
           isErr
-            ? "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-200"
-            : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-200"
+            ? "bg-[#f4525f]/10 border-[#f4525f]/30 text-[#b4232f] dark:text-[#f79ca3]"
+            : "bg-[#22a447]/10 border-[#22a447]/30 text-[#1d7a37] dark:text-[#6fdc8c]"
         }`}
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs">

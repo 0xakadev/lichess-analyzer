@@ -20,7 +20,7 @@ export function PageHeader({
   return (
     <div className={cn("flex flex-wrap items-baseline justify-between gap-2 mb-2.5", className)}>
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-        <h1 className="font-heading text-lg font-bold tracking-tight text-foreground">{title}</h1>
+        <h1 className="font-heading text-2xl sm:text-[26px] font-semibold tracking-[-0.04em] leading-[1.1] text-foreground">{title}</h1>
         {subtitle && (
           <p className="text-xs text-muted-foreground truncate max-w-[680px]">{subtitle}</p>
         )}
@@ -80,8 +80,8 @@ export function ExpandablePanel({
 
   return (
     <>
-      <Card className={cn("overflow-hidden flex flex-col", className)}>
-        <div className="px-3.5 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-muted/20">
+      <Card className={cn("rounded-[24px] overflow-hidden flex flex-col", className)}>
+        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-panel/50 dark:bg-[#131313]/70">
           <div className="flex items-center gap-2 min-w-0">
             {icon && <span className="shrink-0 flex items-center">{icon}</span>}
             <h3 className="font-heading text-xs font-semibold tracking-tight text-foreground truncate">
@@ -143,7 +143,7 @@ export function ExpandablePanel({
           aria-label={typeof title === "string" ? title : "Expanded panel"}
         >
           <div
-            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
+            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-[28px] shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-muted/30">

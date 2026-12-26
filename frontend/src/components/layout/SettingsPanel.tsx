@@ -157,7 +157,7 @@ export function SettingsPanel() {
     >
       <aside
         data-open={settingsOpen ? "true" : "false"}
-        className="ui-drawer-panel w-full max-w-[390px] h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col"
+        className="ui-drawer-panel w-full max-w-[390px] h-full bg-background dark:bg-[#111111] text-card-foreground border-l border-border shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -339,10 +339,10 @@ export function SettingsPanel() {
                       type="button"
                       onClick={() => updateSettings({ boardTheme: t.value })}
                       className={cn(
-                        "flex flex-col items-center gap-1 p-1.5 rounded-md border cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                        "flex flex-col items-center gap-1 p-1.5 rounded-[14px] border cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
-                          ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
-                          : "border-border bg-background/60 hover:bg-muted/70"
+                          ? "border-[#1a5cff] bg-[#1a5cff]/[0.07] ring-1 ring-[#1a5cff]/35"
+                          : "border-border bg-panel/60 dark:bg-[#181818] hover:bg-muted/70"
                       )}
                     >
                       <span className="w-8 h-8 rounded-sm overflow-hidden grid grid-cols-2 grid-rows-2 border border-black/15">
@@ -369,10 +369,10 @@ export function SettingsPanel() {
                       type="button"
                       onClick={() => updateSettings({ pieceStyle: p.value })}
                       className={cn(
-                        "flex items-center gap-2 p-2 rounded-md border text-left cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                        "flex items-center gap-2 p-2 rounded-[14px] border text-left cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
-                          ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
-                          : "border-border bg-background/60 hover:bg-muted/70"
+                          ? "border-[#1a5cff] bg-[#1a5cff]/[0.07] ring-1 ring-[#1a5cff]/35"
+                          : "border-border bg-panel/60 dark:bg-[#181818] hover:bg-muted/70"
                       )}
                     >
                       <span className="flex items-center -space-x-2 shrink-0">
@@ -408,10 +408,10 @@ export function SettingsPanel() {
                     type="button"
                     onClick={() => updateSettings({ boardBorder: b.value })}
                     className={cn(
-                      "py-2 px-2 rounded-md border text-center cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                      "py-2 px-2 rounded-[14px] border text-center cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                       settings.boardBorder === b.value
-                        ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
-                        : "border-border bg-background/60 hover:bg-muted/70"
+                        ? "border-[#1a5cff] bg-[#1a5cff]/[0.07] ring-1 ring-[#1a5cff]/35"
+                        : "border-border bg-panel/60 dark:bg-[#181818] hover:bg-muted/70"
                     )}
                   >
                     <div className="font-semibold text-[11px] leading-tight">{b.label}</div>
@@ -431,7 +431,7 @@ export function SettingsPanel() {
                 className={cn(
                   "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
                   settings.showCoordinates
-                    ? "bg-emerald-500/80 border-emerald-600/40"
+                    ? "bg-[#22a447] border-[#22a447]/40"
                     : "bg-neutral-300 dark:bg-muted border-neutral-400/70 dark:border-border"
                 )}
               >
@@ -482,7 +482,7 @@ export function SettingsPanel() {
                 className={cn(
                   "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
                   settings.soundEnabled
-                    ? "bg-emerald-500/80 border-emerald-600/40"
+                    ? "bg-[#22a447] border-[#22a447]/40"
                     : "bg-neutral-300 dark:bg-muted border-neutral-400/70 dark:border-border"
                 )}
               >
@@ -505,7 +505,7 @@ export function SettingsPanel() {
                 value={Math.round(settings.soundVolume * 100)}
                 onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) / 100 })}
                 aria-label="Sound volume"
-                className="flex-1 h-1.5 accent-emerald-500 cursor-pointer"
+                className="flex-1 h-1.5 accent-[#1a5cff] cursor-pointer"
               />
               <span className="text-[10px] font-mono tabular-nums text-muted-foreground w-8 text-right">
                 {Math.round(settings.soundVolume * 100)}%
