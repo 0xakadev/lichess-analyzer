@@ -7,6 +7,8 @@ const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 export interface StockfishEvalEntry {
   eval?: number;
   mate?: number;
+  secondEval?: number;
+  secondMate?: number;
   best?: string;
   variation?: string;
   judgment?: {
@@ -18,6 +20,8 @@ export interface StockfishEvalEntry {
 export interface LiveEvalResult {
   cpWhite: number | null;
   mateWhite: number | null;
+  secondCpWhite?: number | null;
+  secondMateWhite?: number | null;
   bestUci: string | null;
   pvUci: string[];
   depth: number;
@@ -223,41 +227,69 @@ export class StockfishClient {
     this.slots = [];
   }
 
-  private runEvalOnSlot(slotIndex: number, fen: string, depth: number): Promise<LiveEvalResult> {
+  private runEvalOnSlot(
+    slotIndex: number,
+    fen: string,
+    depth: number,
+    multiPv = 1
+  ): Promise<LiveEvalResult> {
     const slot = this.getSlot(slotIndex);
     const task = async (): Promise<LiveEvalResult> => {
       const w = await this.ensureSlotWorker(slot);
-      this.setSlotMultiPv(slot, w, 1);
+      this.setSlotMultiPv(slot, w, multiPv);
       const turn = fen.split(" ")[1] === "b" ? "b" : "w";
       slot.busy = true;
 
       return new Promise<LiveEvalResult>((resolve) => {
         let cpWhite: number | null = 0;
         let mateWhite: number | null = null;
+        let secondCpWhite: number | null = null;
+        let secondMateWhite: number | null = null;
         let pvUci: string[] = [];
         let reachedDepth = 0;
+        const exactDepthByPv = new Map<number, number>();
 
         const onMsg = (e: { data: unknown }) => {
           const line = String(e.data ?? "");
           if (line.startsWith("info ") && line.includes(" score ")) {
             const dMatch = line.match(/\bdepth (\d+)/);
-            if (dMatch) reachedDepth = parseInt(dMatch[1], 10);
+            const curDepth = dMatch ? parseInt(dMatch[1], 10) : 0;
+
+            const mpvMatch = line.match(/\bmultipv (\d+)/);
+            const mpv = mpvMatch ? parseInt(mpvMatch[1], 10) : 1;
+
+            const isBound = line.includes(" upperbound") || line.includes(" lowerbound");
+            const prevExact = exactDepthByPv.get(mpv) ?? -1;
+            if (isBound && prevExact >= curDepth) return;
+            if (!isBound && curDepth >= prevExact) exactDepthByPv.set(mpv, curDepth);
 
             const cpMatch = line.match(/score cp (-?\d+)/);
             const mateMatch = line.match(/score mate (-?\d+)/);
-            if (mateMatch) {
-              const rawMate = parseInt(mateMatch[1], 10);
-              mateWhite = turn === "b" ? -rawMate : rawMate;
-              cpWhite = null;
-            } else if (cpMatch) {
-              const rawCp = parseInt(cpMatch[1], 10);
-              cpWhite = turn === "b" ? -rawCp : rawCp;
-              mateWhite = null;
-            }
-
-            const pvMatch = line.match(/\bpv (.+)$/);
-            if (pvMatch) {
-              pvUci = pvMatch[1].trim().split(/\s+/).slice(0, 8);
+            if (mpv === 1) {
+              if (curDepth > reachedDepth) reachedDepth = curDepth;
+              if (mateMatch) {
+                const rawMate = parseInt(mateMatch[1], 10);
+                mateWhite = turn === "b" ? -rawMate : rawMate;
+                cpWhite = null;
+              } else if (cpMatch) {
+                const rawCp = parseInt(cpMatch[1], 10);
+                cpWhite = turn === "b" ? -rawCp : rawCp;
+                mateWhite = null;
+              }
+              const pvMatch = line.match(/\bpv (.+)$/);
+              if (pvMatch) {
+                pvUci = pvMatch[1].trim().split(/\s+/).slice(0, 8);
+              }
+            } else if (mpv === 2) {
+              if (mateMatch) {
+                const rawMate = parseInt(mateMatch[1], 10);
+                secondMateWhite = turn === "b" ? -rawMate : rawMate;
+                secondCpWhite = null;
+              } else if (cpMatch) {
+                const rawCp = parseInt(cpMatch[1], 10);
+                secondCpWhite = turn === "b" ? -rawCp : rawCp;
+                secondMateWhite = null;
+              }
             }
           } else if (line.startsWith("bestmove")) {
             const bm = line.split(/\s+/)[1];
@@ -266,6 +298,8 @@ export class StockfishClient {
             resolve({
               cpWhite,
               mateWhite,
+              secondCpWhite,
+              secondMateWhite,
               bestUci: bm && bm !== "(none)" ? bm : (pvUci[0] ?? null),
               pvUci,
               depth: reachedDepth,
@@ -290,7 +324,7 @@ export class StockfishClient {
     if (primary.busy && primary.worker) {
       primary.worker.postMessage("stop");
     }
-    return this.runEvalOnSlot(0, fen, depth);
+    return this.runEvalOnSlot(0, fen, depth, 1);
   }
 
   public analyzePosition(
@@ -449,7 +483,7 @@ export class StockfishClient {
 
   public async analyzeGame(
     sanMoves: string[],
-    depth = 12,
+    depth = 14,
     onProgress?: (current: number, total: number) => void
   ): Promise<StockfishEvalEntry[]> {
     this.cancelRequested = false;
@@ -511,7 +545,7 @@ export class StockfishClient {
 
     if (this.poolSize === 1) {
       // Sequential execution preserves exact order (START_FEN first, then plies 0..total-1)
-      const startRes = await this.runEvalOnSlot(0, START_FEN, Math.min(depth, 10));
+      const startRes = await this.runEvalOnSlot(0, START_FEN, Math.min(depth, 10), 2);
       evalByFen4.set(startKey, startRes);
 
       for (let i = 0; i < total; i++) {
@@ -520,7 +554,7 @@ export class StockfishClient {
         if (terminalEvalByPly[i]) continue;
         const key = normalizeFen4(fensAfter[i]);
         if (!evalByFen4.has(key)) {
-          const res = await this.runEvalOnSlot(0, fensAfter[i], depth);
+          const res = await this.runEvalOnSlot(0, fensAfter[i], depth, 2);
           evalByFen4.set(key, res);
         }
       }
@@ -536,7 +570,7 @@ export class StockfishClient {
           const myIdx = nextIdx++;
           if (myIdx >= tasks.length) break;
           const task = tasks[myIdx];
-          const res = await this.runEvalOnSlot(slotIdx, task.fen, task.depth);
+          const res = await this.runEvalOnSlot(slotIdx, task.fen, task.depth, 2);
           evalByFen4.set(task.key, res);
           if (task.plies.length > 0) {
             reportPliesDone(task.plies.length);
@@ -560,9 +594,14 @@ export class StockfishClient {
       const entry: StockfishEvalEntry =
         nextBest.mateWhite !== null ? { mate: nextBest.mateWhite } : { eval: nextBest.cpWhite ?? 0 };
 
-      // Always populate best move so backend isBestMatch works for Stockfish-analyzed games
+      // Always populate best move and MultiPV-2 score so backend can compute strict only-move & brilliant gaps
       if (prevBest.bestUci) {
         entry.best = prevBest.bestUci;
+      }
+      if (typeof prevBest.secondMateWhite === "number") {
+        entry.secondMate = prevBest.secondMateWhite;
+      } else if (typeof prevBest.secondCpWhite === "number") {
+        entry.secondEval = prevBest.secondCpWhite;
       }
 
       const moverWhite = i % 2 === 0;

@@ -15,7 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import { Clock, TrendingUp } from "lucide-react";
-import { formatClock, formatEvalScore } from "@/lib/format";
+import { BADGE_CONFIG, formatClock, formatEvalScore } from "@/lib/format";
 import type { AnalyzedMove } from "@/lib/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -83,12 +83,18 @@ function EvalGraphInner({
     const hEval = moves.some((m) => m.evalAfterCp !== null);
     const hClock = moves.some((m) => m.timeSpentSec !== null);
     const rows = moves.map((m) => {
-      const rawCp = m.evalAfterCp ?? 0;
-      const clamped = Math.max(-800, Math.min(800, rawCp)) / 100;
+      let scaled = 0;
+      if (m.mateAfter !== null && m.mateAfter !== 0) {
+        scaled = m.mateAfter > 0 ? 8 : -8;
+      } else {
+        const rawCp = m.evalAfterCp ?? 0;
+        const wp = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * rawCp)) - 1);
+        scaled = Math.round(((wp - 50) / 50) * 8 * 100) / 100;
+      }
       return {
         ply: m.ply,
         moveLabel: `${m.moveNumber}${m.color === "white" ? "." : "..."} ${m.san}`,
-        eval: clamped,
+        eval: scaled,
         evalLabel: formatEvalScore(m.evalAfterCp, m.mateAfter),
         timeSpent: m.timeSpentSec ?? 0,
         clockLeft: m.clockRemainingSec,
@@ -266,22 +272,22 @@ function EvalGraphInner({
                   }
                   const cls = props.payload.classification;
                   if (cls === "brilliant") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3.2} fill="#21b698" stroke="var(--background)" strokeWidth={1} />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3.4} fill={BADGE_CONFIG.brilliant.color} stroke="var(--background)" strokeWidth={1} />;
                   }
                   if (cls === "great") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.8} fill="#7392b7" stroke="var(--background)" strokeWidth={1} />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.9} fill={BADGE_CONFIG.great.color} stroke="var(--background)" strokeWidth={1} />;
                   }
                   if (cls === "interesting") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.8} fill="#7961f2" stroke="var(--background)" strokeWidth={1} />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.8} fill={BADGE_CONFIG.interesting.color} stroke="var(--background)" strokeWidth={1} />;
                   }
                   if (cls === "blunder") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3.2} fill="#ec402c" stroke="var(--background)" strokeWidth={1} />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3.2} fill={BADGE_CONFIG.blunder.color} stroke="var(--background)" strokeWidth={1} />;
                   }
                   if (cls === "miss") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3} fill="#ef5b4c" stroke="var(--background)" strokeWidth={1} />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={3} fill={BADGE_CONFIG.miss.color} stroke="var(--background)" strokeWidth={1} />;
                   }
                   if (cls === "mistake") {
-                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.6} fill="#f0913c" />;
+                    return <circle key={props.index} cx={props.cx} cy={props.cy} r={2.6} fill={BADGE_CONFIG.mistake.color} />;
                   }
                   return <g key={props.index} />;
                 }}

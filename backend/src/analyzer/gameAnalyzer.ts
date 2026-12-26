@@ -32,7 +32,7 @@ import type {
 } from "./types";
 import { PIECE_NAMES, PIECE_VALUES } from "./types";
 
-export const ANALYSIS_ENGINE_VERSION = 3;
+export const ANALYSIS_ENGINE_VERSION = 4;
 
 function emptyBadges(): BadgeCounts {
   return {
@@ -109,29 +109,45 @@ function resolveBestMove(
   return { bestSan, bestUci, variationSan };
 }
 
+interface SacrificeInfo {
+  isSacrifice: boolean;
+  sacrificedValue: number;
+  netMaterialRisk: number;
+  sacrificedPiece: string | null;
+}
+
+const NO_SACRIFICE: SacrificeInfo = {
+  isSacrifice: false,
+  sacrificedValue: 0,
+  netMaterialRisk: 0,
+  sacrificedPiece: null,
+};
+
 /**
- * Legal-move SEE-style sacrifice detector for Brilliant move classification.
- * Catches direct piece sacrifices, exchange sacrifices, outnumbered sacrifices,
- * and indirect/ignored-piece sacrifices (e.g., Legal's Mate), while avoiding
- * checkmates and pinned-attacker false positives.
+ * 2-ply value-aware SEE sacrifice detector for strict Chess.com-style Brilliant (!!) moves.
+ * Filters out desperado counter-attacks (where mover regains material on the next move),
+ * pawn-defended outposts, already-trapped pieces, and checkmates.
  */
-function detectTrueSacrifice(
+function detectSacrificeInfo(
+  fenBefore: string,
   chessAfter: Chess,
   mv: Move,
   moveColor: Color,
   prevMatForMover: number
-): boolean {
-  if (prevMatForMover < -3) return false;
+): SacrificeInfo {
+  if (prevMatForMover < -3) return NO_SACRIFICE;
 
   const moverChessColor = moveColor === "white" ? "w" : "b";
   const enemyChessColor = moveColor === "white" ? "b" : "w";
   const movedVal = PIECE_VALUES[mv.piece] ?? 0;
-  const pieceOnDestVal = mv.captured ? (PIECE_VALUES[mv.captured] ?? 0) : 0;
+  const gainedOnMove =
+    (mv.captured ? (PIECE_VALUES[mv.captured] ?? 0) : 0) +
+    (mv.promotion ? (PIECE_VALUES[mv.promotion] ?? 1) - 1 : 0);
 
-  // Fast geometric attacker pre-check avoids expensive chessAfter.moves({ verbose: true }) on quiet moves
+  // Fast geometric attacker pre-check avoids expensive move generation on quiet moves
   const directAttacked =
     movedVal >= 3 &&
-    movedVal - pieceOnDestVal >= 2 &&
+    movedVal - gainedOnMove >= 2 &&
     chessAfter.attackers(mv.to as Square, enemyChessColor).length > 0;
 
   let indirectAttacked = false;
@@ -144,7 +160,7 @@ function detectTrueSacrifice(
         if (!p || p.color !== moverChessColor || p.type === "p" || p.type === "k" || p.square === mv.to) {
           continue;
         }
-        if ((PIECE_VALUES[p.type] ?? 0) - pieceOnDestVal >= 2) {
+        if ((PIECE_VALUES[p.type] ?? 0) - gainedOnMove >= 2) {
           if (chessAfter.attackers(p.square, enemyChessColor).length > 0) {
             indirectAttacked = true;
             break;
@@ -155,57 +171,162 @@ function detectTrueSacrifice(
   }
 
   if (!directAttacked && !indirectAttacked) {
-    return false;
+    return NO_SACRIFICE;
   }
 
   const oppMoves = chessAfter.moves({ verbose: true });
-  if (oppMoves.length === 0) return false; // checkmate or stalemate is not a sacrifice
+  if (oppMoves.length === 0) return NO_SACRIFICE; // checkmate or stalemate is not a sacrifice
 
-  // 1) Direct sacrifice on the destination square mv.to
+  const candidateCaps: Array<{
+    oppMove: Move;
+    victimVal: number;
+    victimPiece: string;
+    victimSq: Square;
+    isIndirect: boolean;
+  }> = [];
+
+  // 1) Direct sacrifice on destination square mv.to (cheapest legal enemy capturer)
   if (directAttacked) {
     const legalCapsOnDest = oppMoves.filter((m) => m.to === mv.to && m.captured);
     if (legalCapsOnDest.length > 0) {
-      const friendlyDefenders = chessAfter.attackers(mv.to as Square, moverChessColor);
-      const minCapVal = Math.min(
-        ...legalCapsOnDest.map((m) => (m.piece === "k" ? 10 : (PIECE_VALUES[m.piece] ?? 10)))
-      );
-      if (friendlyDefenders.length === 0 && movedVal - pieceOnDestVal >= 2) {
-        return true;
+      let cheapest = legalCapsOnDest[0];
+      let cheapestVal = cheapest.piece === "k" ? 0 : (PIECE_VALUES[cheapest.piece] ?? 10);
+      for (let k = 1; k < legalCapsOnDest.length; k++) {
+        const cand = legalCapsOnDest[k];
+        const v = cand.piece === "k" ? 0 : (PIECE_VALUES[cand.piece] ?? 10);
+        if (v < cheapestVal) {
+          cheapest = cand;
+          cheapestVal = v;
+        }
       }
-      if (movedVal - pieceOnDestVal - minCapVal >= 2) {
-        return true;
-      }
-      if (legalCapsOnDest.length > friendlyDefenders.length && movedVal - pieceOnDestVal >= 2) {
-        return true;
-      }
+      candidateCaps.push({
+        oppMove: cheapest,
+        victimVal: movedVal,
+        victimPiece: mv.promotion ?? mv.piece,
+        victimSq: mv.to as Square,
+        isIndirect: false,
+      });
     }
   }
 
-  // 2) Indirect sacrifice: moving leaves another friendly piece (>= minor) undefended or en prise to a cheaper piece
-  const minLegalCapBySquare = new Map<string, number>();
+  // 2) Indirect sacrifice: moving leaves another friendly piece (>= minor) capturable
+  let chessBefore: Chess | null = null;
+  let beforeMoves: Move[] | null = null;
+  const bestIndirectCap = new Map<Square, { oppMove: Move; attackerVal: number }>();
+
   for (const om of oppMoves) {
     if (!om.captured || om.to === mv.to) continue;
-    const capVal = om.piece === "k" ? 10 : (PIECE_VALUES[om.piece] ?? 10);
-    const prev = minLegalCapBySquare.get(om.to);
-    if (prev === undefined || capVal < prev) {
-      minLegalCapBySquare.set(om.to, capVal);
+    const sq = om.to as Square;
+    const attVal = om.piece === "k" ? 0 : (PIECE_VALUES[om.piece] ?? 10);
+    const prev = bestIndirectCap.get(sq);
+    if (!prev || attVal < prev.attackerVal) {
+      bestIndirectCap.set(sq, { oppMove: om, attackerVal: attVal });
     }
   }
 
-  for (const [sq, minAttackerVal] of minLegalCapBySquare.entries()) {
-    const victim = chessAfter.get(sq as Square);
+  for (const [sq, entry] of bestIndirectCap.entries()) {
+    const victim = chessAfter.get(sq);
     if (!victim || victim.color !== moverChessColor || victim.type === "p" || victim.type === "k") {
       continue;
     }
     const victimVal = PIECE_VALUES[victim.type] ?? 0;
-    if (victimVal < 3 || pieceOnDestVal > victimVal - 2) continue;
-    const defenders = chessAfter.attackers(sq as Square, moverChessColor);
-    if (defenders.length === 0 || minAttackerVal <= victimVal - 2) {
-      return true;
+    if (victimVal < 3 || victimVal - gainedOnMove < 2) continue;
+
+    // Pre-existing doomed piece filter: skip pieces that were already trapped & attacked before this move
+    if (!chessBefore) chessBefore = new Chess(fenBefore);
+    const prevAttackers = chessBefore.attackers(sq, enemyChessColor);
+    if (prevAttackers.length > 0) {
+      if (!beforeMoves) beforeMoves = chessBefore.moves({ verbose: true });
+      const couldEscapeOrTake = beforeMoves.some(
+        (bm) =>
+          bm.from === sq ||
+          (bm.captured !== undefined && prevAttackers.length === 1 && bm.to === prevAttackers[0])
+      );
+      if (!couldEscapeOrTake) continue;
+    }
+
+    candidateCaps.push({
+      oppMove: entry.oppMove,
+      victimVal,
+      victimPiece: victim.type,
+      victimSq: sq,
+      isIndirect: true,
+    });
+  }
+
+  if (candidateCaps.length === 0) return NO_SACRIFICE;
+
+  // Test largest sacrificed piece first so Queen sacrifices report sacrificedValue = 9
+  candidateCaps.sort((a, b) => b.victimVal - a.victimVal);
+
+  // 2-ply Opponent-Acceptance SEE Test
+  for (const cand of candidateCaps) {
+    const netAfterOppCap = gainedOnMove - cand.victimVal;
+    if (netAfterOppCap > -2) continue;
+
+    const sim = new Chess(chessAfter.fen());
+    let applied: Move | null = null;
+    try {
+      applied = sim.move(cand.oppMove);
+    } catch {
+      continue;
+    }
+    if (!applied) continue;
+
+    const replies = sim.moves({ verbose: true });
+    let hasImmediateMate = false;
+    let maxSafeRecovery = 0;
+
+    for (const r of replies) {
+      // Check immediate mate-in-1 payoff after accepting the sacrifice
+      if (r.san.endsWith("#")) {
+        hasImmediateMate = true;
+        break;
+      }
+      if (!r.captured) continue;
+
+      const capGain =
+        (PIECE_VALUES[r.captured] ?? 0) +
+        (r.promotion ? (PIECE_VALUES[r.promotion] ?? 1) - 1 : 0);
+      if (capGain <= maxSafeRecovery) continue;
+
+      sim.move(r);
+      const oppRecaps = sim.attackers(r.to as Square, enemyChessColor);
+      let safeGain: number;
+      if (oppRecaps.length === 0) {
+        safeGain = capGain;
+      } else {
+        const myPieceVal = PIECE_VALUES[r.promotion ?? r.piece] ?? 0;
+        safeGain = Math.max(0, capGain - myPieceVal);
+      }
+      sim.undo();
+
+      if (safeGain > maxSafeRecovery) {
+        maxSafeRecovery = safeGain;
+      }
+    }
+
+    if (hasImmediateMate) {
+      return {
+        isSacrifice: true,
+        sacrificedValue: cand.victimVal,
+        netMaterialRisk: -netAfterOppCap,
+        sacrificedPiece: cand.victimPiece,
+      };
+    }
+
+    const residual = netAfterOppCap + maxSafeRecovery;
+    if (residual <= -2) {
+      return {
+        isSacrifice: true,
+        sacrificedValue: cand.victimVal,
+        netMaterialRisk: -residual,
+        sacrificedPiece: cand.victimPiece,
+      };
     }
   }
 
-  return false;
+  return NO_SACRIFICE;
 }
 
 function buildCoachNote(
@@ -217,11 +338,13 @@ function buildCoachNote(
     cpLoss: number | null;
     evalBeforeCp: number | null;
     evalAfterCp: number | null;
+    mateBefore: number | null;
     mateAfter: number | null;
     color: Color;
     lichessJudgment: string | null;
   },
-  patternExplanation: string | null
+  patternExplanation: string | null,
+  extra?: { sacrificedPiece?: string | null; isOnlyMove?: boolean; isMateDiscovery?: boolean }
 ): string {
   if (!mv.classification) {
     return `${mv.san} played. Run in-browser Stockfish analysis to evaluate this game.`;
@@ -230,10 +353,18 @@ function buildCoachNote(
   switch (mv.classification) {
     case "book":
       return `Book move. Standard opening theory (${evalStr}).`;
-    case "brilliant":
-      return `Brilliant! ${mv.san} sacrifices material for a strong tactical or positional payoff (${evalStr}).`;
+    case "brilliant": {
+      const pieceName = extra?.sacrificedPiece ? PIECE_NAMES[extra.sacrificedPiece] ?? "material" : "material";
+      return `Brilliant! ${mv.san} sacrifices the ${pieceName} with a decisive tactical or positional payoff (${evalStr}).`;
+    }
     case "great":
-      return `Great move! ${mv.san} finds the critical resource to stay ahead or hold the position (${evalStr}).`;
+      if (extra?.isMateDiscovery) {
+        return `Great move! ${mv.san} finds the forced mating attack (${evalStr}).`;
+      }
+      if (extra?.isOnlyMove) {
+        return `Great move! ${mv.san} finds the only resource to keep the position intact (${evalStr}).`;
+      }
+      return `Great move! ${mv.san} seizes the critical turning point of the game (${evalStr}).`;
     case "best":
       return `Best move. ${mv.san} matches the engine's top choice (${evalStr}).`;
     case "excellent":
@@ -253,13 +384,20 @@ function buildCoachNote(
           ? `Mistake. ${mv.san} gave away ground; ${mv.bestSan} was much better (${evalStr}).`
           : `Mistake (${evalStr}).`)
       );
-    case "miss":
+    case "miss": {
+      const hadForcedMate =
+        mv.mateBefore !== null &&
+        ((mv.color === "white" && mv.mateBefore > 0 && mv.mateBefore <= 6) ||
+          (mv.color === "black" && mv.mateBefore < 0 && mv.mateBefore >= -6));
       return (
         patternExplanation ||
-        (mv.bestSan
-          ? `Missed opportunity! ${mv.bestSan} would have seized a big advantage or mate (${evalStr}).`
-          : `Missed opportunity (${evalStr}).`)
+        (hadForcedMate && mv.bestSan
+          ? `Missed mate! ${mv.bestSan} forced checkmate (${evalStr}).`
+          : mv.bestSan
+            ? `Missed tactical punishment! ${mv.bestSan} would have seized a big advantage (${evalStr}).`
+            : `Missed opportunity (${evalStr}).`)
       );
+    }
     case "blunder":
       return (
         patternExplanation ||
@@ -381,6 +519,7 @@ export function analyzeGame(
   let runningMatBlack = initialMat.black;
 
   const patternEventsRaw: { ply: number; event: ReturnType<typeof detectPatternsForMove>[number] }[] = [];
+  const coachExtrasByPly = new Map<number, { sacrificedPiece?: string | null; isOnlyMove?: boolean; isMateDiscovery?: boolean }>();
 
   for (let i = 0; i < sanTokens.length; i++) {
     const token = sanTokens[i];
@@ -506,55 +645,135 @@ export function analyzeGame(
       const cpBeforeMover = cpForColor(evalBeforeCp, moveColor);
       const cpAfterMover = cpForColor(evalAfterCp, moveColor);
       cpLoss = Math.max(0, Math.round(cpBeforeMover - cpAfterMover));
-      accuracy = Math.round(moveAccuracy(winPctLoss) * 10) / 10;
-
-      // Legal-move SEE sacrifice detection for Brilliant (and sharp Interesting candidates)
-      const prevMatForMover = moveColor === "white" ? matBeforeWhite - matBeforeBlack : matBeforeBlack - matBeforeWhite;
-      const isSacrifice =
-        i >= 6 &&
-        winPctLoss < 6.5 &&
-        cpAfterMover >= -90 &&
-        prevMatForMover >= -3 &&
-        winPctBefore <= 92
-          ? detectTrueSacrifice(chess, mv, moveColor, prevMatForMover)
-          : false;
-
-      const isInterestingCandidate =
-        !isBestMatch &&
-        i >= Math.max(6, openingPly) &&
-        winPctLoss >= 2.3 &&
-        winPctLoss < 6.5 &&
-        cpAfterMover >= -90 &&
-        (isSacrifice ||
-          isCheckNow ||
-          (mv.captured !== undefined && (PIECE_VALUES[mv.captured] ?? 0) >= 3 && Math.abs(cpBeforeMover) <= 260));
 
       const mateBeforeMover = mateBefore === null ? null : moveColor === "white" ? mateBefore : -mateBefore;
       const mateAfterMover = mateAfter === null ? null : moveColor === "white" ? mateAfter : -mateAfter;
 
       const isForcedMove = prevPlyInCheck && legalBeforeCount === 1;
+
+      // Horizon-noise clamping: never penalize #1 engine choice, forced single evasion, or faster/equal forced mate
+      if (
+        isBestMatch ||
+        isForcedMove ||
+        (mateBeforeMover !== null &&
+          mateBeforeMover > 0 &&
+          mateAfterMover !== null &&
+          mateAfterMover > 0 &&
+          mateAfterMover <= mateBeforeMover)
+      ) {
+        winPctLoss = 0;
+        cpLoss = 0;
+      }
+
+      accuracy = Math.round(moveAccuracy(winPctLoss) * 10) / 10;
+
+      // MultiPV-2 gap when available (from Stockfish MultiPV-2 analysis)
+      const curEntry = analysisArr[i];
+      let multiPvWinPctGap: number | null = null;
+      if (curEntry && (typeof curEntry.secondEval === "number" || typeof curEntry.secondMate === "number")) {
+        const secondWinPct =
+          Math.round(
+            winPctForColor({ eval: curEntry.secondEval, mate: curEntry.secondMate }, moveColor) * 10
+          ) / 10;
+        multiPvWinPctGap = Math.max(0, Math.round((winPctBefore - secondWinPct) * 10) / 10);
+      }
+
+      // 2-ply SEE sacrifice detection for strict Brilliant (!!) classification
+      const prevMatForMover =
+        moveColor === "white" ? matBeforeWhite - matBeforeBlack : matBeforeBlack - matBeforeWhite;
+      const canBeSacrifice =
+        i >= 6 &&
+        lichessJudgment === null &&
+        (isBestMatch || (winPctLoss <= 1.2 && cpLoss <= 20)) &&
+        prevMatForMover >= -3 &&
+        (mateBeforeMover === null || mateBeforeMover <= 0) &&
+        (cpBeforeMover <= 420) &&
+        (cpAfterMover >= 35 ||
+          (mateAfterMover !== null && mateAfterMover > 0) ||
+          (cpBeforeMover <= -70 && cpAfterMover >= -20));
+
+      const canBeInterestingSac =
+        !canBeSacrifice &&
+        !isBestMatch &&
+        i >= Math.max(8, openingPly) &&
+        winPctLoss > 2.0 &&
+        winPctLoss < 5.0 &&
+        cpAfterMover >= -65 &&
+        prevMatForMover >= -3 &&
+        winPctBefore <= 90;
+
+      const sacInfo =
+        canBeSacrifice || canBeInterestingSac
+          ? detectSacrificeInfo(fenBefore, chess, mv, moveColor, prevMatForMover)
+          : NO_SACRIFICE;
+
+      const isInterestingCandidate =
+        !isBestMatch &&
+        i >= Math.max(8, openingPly) &&
+        winPctLoss > 2.0 &&
+        winPctLoss < 5.0 &&
+        cpAfterMover >= -65 &&
+        (sacInfo.isSacrifice ||
+          isCheckNow ||
+          (mv.captured !== undefined &&
+            (PIECE_VALUES[mv.captured] ?? 0) >= 3 &&
+            Math.abs(cpBeforeMover) <= 260));
+
+      const prevEvalMover2 =
+        i >= 2 && analysisArr[i - 2] ? cpForColor(evalToCp(analysisArr[i - 2]), moveColor) : 0;
+      const prevMateMover2 =
+        i >= 2 && typeof analysisArr[i - 2]?.mate === "number"
+          ? moveColor === "white"
+            ? analysisArr[i - 2]!.mate!
+            : -analysisArr[i - 2]!.mate!
+          : null;
+
+      const isSimpleRecapture = mv.isCapture() && prevPlyToSquare === mv.to;
+
       const isOnlyGoodMove =
         !isForcedMove &&
-        prevPlyInCheck &&
-        legalBeforeCount === 2 &&
-        (isBestMatch || winPctLoss <= 0.6) &&
-        cpAfterMover >= -80 &&
-        prevPlyWinPctLoss >= 5;
+        ((multiPvWinPctGap !== null &&
+          multiPvWinPctGap >= 14 &&
+          !isSimpleRecapture &&
+          winPctAfter >= 38 &&
+          winPctBefore <= 86 &&
+          (isBestMatch || winPctLoss <= 0.6)) ||
+          (prevPlyInCheck &&
+            legalBeforeCount >= 2 &&
+            legalBeforeCount <= 3 &&
+            (isBestMatch || winPctLoss <= 0.5) &&
+            cpAfterMover >= -60 &&
+            prevPlyWinPctLoss >= 8 &&
+            prevEvalMover2 <= 200));
 
-      const prevEvalMoverBeforeOppBlunder =
-        i >= 2 && analysisArr[i - 2] ? cpForColor(evalToCp(analysisArr[i - 2]), moveColor) : 0;
+      // Strict Great (!): eliminate ladder-mate spam & trivial undefended free-piece captures
+      const alreadyWinningTwoPliesAgo =
+        prevEvalMover2 > 220 || (prevMateMover2 !== null && prevMateMover2 > 0);
+      const enemyChessColor = moveColor === "white" ? "b" : "w";
+      const capturedFreeUndefendedPiece =
+        mv.captured !== undefined &&
+        (PIECE_VALUES[mv.captured] ?? 0) >= 3 &&
+        chess.attackers(mv.to as Square, enemyChessColor).length === 0 &&
+        !isCheckmateNow &&
+        !(mateAfterMover !== null && mateAfterMover > 0 && mateAfterMover <= 4);
 
-      // Punishing opponent's preceding blunder/mistake or finding a forced mate sequence
-      const isSimpleRecapture = mv.isCapture() && prevPlyToSquare === mv.to;
+      const isNewMateDiscovery =
+        mateAfterMover !== null &&
+        mateAfterMover > 0 &&
+        mateAfterMover <= 6 &&
+        prevPlyWinPctLoss >= 12;
+
       const foundCriticalPunishment =
-        i >= 6 &&
-        winPctLoss <= 1.2 &&
+        i >= Math.max(6, openingPly) &&
+        !alreadyWinningTwoPliesAgo &&
+        (isBestMatch || (lichessJudgment === null && winPctLoss <= 0.8 && cpLoss <= 12)) &&
         !isSimpleRecapture &&
-        ((mateBeforeMover !== null && mateBeforeMover > 0 && mateBeforeMover <= 8) ||
-          (prevPlyWinPctLoss >= 12 &&
-            cpBeforeMover >= 80 &&
-            cpBeforeMover <= 600 &&
-            prevEvalMoverBeforeOppBlunder < 250));
+        !capturedFreeUndefendedPiece &&
+        (isNewMateDiscovery ||
+          (prevPlyWinPctLoss >= 18 &&
+            cpBeforeMover >= 140 &&
+            cpBeforeMover <= 500 &&
+            cpAfterMover >= 130));
 
       classification = classifyMove({
         ply: i,
@@ -568,15 +787,29 @@ export function analyzeGame(
         mateBeforeForMover: mateBeforeMover,
         mateAfterForMover: mateAfterMover,
         isBestMatch,
-        isSacrifice,
+        isSacrifice: sacInfo.isSacrifice,
+        sacrificedValue: sacInfo.sacrificedValue,
         isOnlyGoodMove,
         isInterestingCandidate,
         foundCriticalPunishment,
         isCheckmate: isCheckmateNow,
         isForcedMove,
         prevOpponentWinPctLoss: prevPlyWinPctLoss,
+        multiPvWinPctGap,
         lichessJudgment,
       });
+
+      if (classification === "book") {
+        accuracy = 100;
+        cpLoss = 0;
+      } else if (classification === "brilliant") {
+        coachExtrasByPly.set(i, { sacrificedPiece: sacInfo.sacrificedPiece });
+      } else if (classification === "great") {
+        coachExtrasByPly.set(i, {
+          isOnlyMove: isOnlyGoodMove,
+          isMateDiscovery: isNewMateDiscovery,
+        });
+      }
 
       if (moveColor === "white") {
         whiteBadges[classification]++;
@@ -790,7 +1023,11 @@ export function analyzeGame(
 
   // Populate human-readable coachNote on every move
   for (const mv of analyzedMoves) {
-    mv.coachNote = buildCoachNote(mv, primaryPatternByPly.get(mv.ply) ?? null);
+    mv.coachNote = buildCoachNote(
+      mv,
+      primaryPatternByPly.get(mv.ply) ?? null,
+      coachExtrasByPly.get(mv.ply)
+    );
   }
 
   // Compute accuracies & ACPL using volatility-weighted + harmonic mean blending

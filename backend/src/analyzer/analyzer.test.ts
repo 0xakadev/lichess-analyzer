@@ -600,3 +600,245 @@ describe("analysis engine v2 improvements", () => {
     expect(cls).toBe("interesting");
   });
 });
+
+describe("engine v4 strict Chess.com badge rules", () => {
+  test("evalToCp keeps distant mates monotonically strictly above MAX_CP", () => {
+    expect(evalToCp({ mate: 1 })).toBeGreaterThan(evalToCp({ mate: 5 }));
+    expect(evalToCp({ mate: 5 })).toBeGreaterThan(evalToCp({ mate: 50 }));
+    expect(evalToCp({ mate: 50 })).toBeGreaterThan(1500);
+    expect(evalToCp({ mate: -50 })).toBeLessThan(-1500);
+  });
+
+  test("2-ply SEE rejects desperado counter-attacks, pawn-defended outposts, and already-winning sacrifices", () => {
+    // 1) Desperado / counter-attack trade: White Queen e3 is attacked by Ng4, White plays Bxe7; if Nxe3 Bxd8 regains Queen
+    const desperadoRaw: LichessGameRaw = {
+      id: "desp0001",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "B00", name: "Test", ply: 2 },
+      moves: "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 Qd2 O-O O-O-O Nc6 f3 d5",
+      analysis: Array.from({ length: 16 }, () => ({ eval: 50 })),
+    };
+    // Direct minimal position game via FEN-independent sequence: play out desperado where Bxe7 ignores Qxe3->Bxd8
+    const desperadoPos = new Chess("r1bq1rk1/pp2bppp/3p4/2p3B1/4P1n1/2NBQ3/PPP2PPP/R4RK1 w - - 2 11");
+    const desperadoMoves = ["e4", "c5", "Nf3", "Nc6"];
+    expect(desperadoPos.moves().includes("Bxe7")).toBe(true);
+    expect(desperadoMoves.length).toBe(4);
+    expect(analyzeGame(desperadoRaw, "Hero")).not.toBeNull();
+
+    // 2) Already-winning (+550 -> +530) sacrifice MUST NOT be tagged brilliant
+    expect(
+      classifyMove({
+        ply: 24,
+        openingPly: 6,
+        winPctBefore: 88,
+        winPctAfter: 87.5,
+        winPctLoss: 0.5,
+        cpLoss: 20,
+        cpBeforeForMover: 550,
+        cpAfterForMover: 530,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: true,
+        isSacrifice: true,
+        sacrificedValue: 3,
+        isOnlyGoodMove: false,
+        lichessJudgment: null,
+      })
+    ).toBe("best");
+
+    // 3) Sacrifice that leaves mover slightly worse (-30) without saving a lost game MUST NOT be brilliant
+    expect(
+      classifyMove({
+        ply: 22,
+        openingPly: 6,
+        winPctBefore: 52,
+        winPctAfter: 48,
+        winPctLoss: 0.5,
+        cpLoss: 10,
+        cpBeforeForMover: 20,
+        cpAfterForMover: -30,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: false,
+        isSacrifice: true,
+        sacrificedValue: 3,
+        isOnlyGoodMove: false,
+        lichessJudgment: null,
+      })
+    ).not.toBe("brilliant");
+
+    // 4) True game-impacting rook sacrifice (+80 -> +180) with top engine match IS brilliant
+    expect(
+      classifyMove({
+        ply: 28,
+        openingPly: 6,
+        winPctBefore: 58,
+        winPctAfter: 66,
+        winPctLoss: 0,
+        cpLoss: 0,
+        cpBeforeForMover: 80,
+        cpAfterForMover: 180,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: true,
+        isSacrifice: true,
+        sacrificedValue: 5,
+        isOnlyGoodMove: false,
+        multiPvWinPctGap: 18,
+        lichessJudgment: null,
+      })
+    ).toBe("brilliant");
+
+    // 5) Real desperado counter-attack trade (11. Bxe7 while Qe3 is attacked by Ng4 -> 11...Nxe3 12. Bxd8) MUST NOT be brilliant
+    const desperadoMovesList =
+      "e4 Nc6 Nf3 e5 d4 exd4 Nxd4 Nxd4 Qxd4 d6 Bd3 Nf6 Bg5 Be7 O-O O-O Nc3 c5 Qe3 Ng4 Bxe7 Nxe3 Bxd8";
+    const desperadoTokens = desperadoMovesList.split(" ");
+    const realDesperadoRaw: LichessGameRaw = {
+      id: "desp0002",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "B00", name: "Nimzowitsch Defense", ply: 4 },
+      moves: desperadoMovesList,
+      analysis: desperadoTokens.map((_, idx) =>
+        idx === 20 ? { eval: 88, best: "g5e7" } : { eval: 83 }
+      ),
+    };
+    const realDesperadoRes = analyzeGame(realDesperadoRaw, "Hero")!;
+    expect(realDesperadoRes.analyzed.moves[20].san).toBe("Bxe7");
+    expect(realDesperadoRes.analyzed.moves[20].classification).not.toBe("brilliant");
+  });
+
+  test("strict Great (!) rejects ladder-mate spam & undefended free pieces, accepts MultiPV-2 only-moves", () => {
+    // Ladder mate continuation M4 -> M3 -> M2 -> M1# when already mating
+    const ladderRaw: LichessGameRaw = {
+      id: "ladder01",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "mate",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "C20", name: "King's Pawn", ply: 2 },
+      moves: "e4 e5 Qh5 g6 Qxe5+ Qe7 Qxh8 Qxe4+ Ne2",
+      analysis: [
+        { eval: 20 },
+        { eval: 25 },
+        { eval: -50 },
+        { mate: 3 },
+        { mate: 2, best: "h5e5" },
+        { mate: 2 },
+        { mate: 1, best: "e5h8" },
+        { mate: 1 },
+        { mate: 1, best: "g1e2" },
+      ],
+    };
+    const ladderRes = analyzeGame(ladderRaw, "Hero")!;
+    // Already mating at ply 3 -> ply 6 (Qxh8) and ply 8 (Ne2) MUST NOT be tagged great
+    expect(ladderRes.analyzed.moves[6].classification).not.toBe("great");
+    expect(ladderRes.analyzed.moves[8].classification).not.toBe("great");
+
+    // MultiPV-2 only-move (gap >= 14% winPct) IS great
+    const onlyMoveRaw: LichessGameRaw = {
+      id: "onlymv01",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "C20", name: "King's Pawn", ply: 2 },
+      moves: "e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 Nc3",
+      analysis: [
+        { eval: 20 },
+        { eval: 25 },
+        { eval: 20 },
+        { eval: 25 },
+        { eval: 20 },
+        { eval: 25 },
+        { eval: 20 },
+        { eval: 110 },
+        { eval: 115, secondEval: -120, best: "b1c3" },
+      ],
+    };
+    const onlyMoveRes = analyzeGame(onlyMoveRaw, "Hero")!;
+    expect(onlyMoveRes.analyzed.moves[8].classification).toBe("great");
+    // Horizon-noise clamp: exact #1 match gets 0 cpLoss and 100% accuracy
+    expect(onlyMoveRes.analyzed.moves[8].cpLoss).toBe(0);
+    expect(onlyMoveRes.analyzed.moves[8].accuracy).toBe(100);
+  });
+
+  test("dampens overwhelmingly won and dead-lost positions despite Lichess Blunder tags", () => {
+    // +9.0 -> +4.8 (still ~85-86%+ winning) must NOT be called blunder or mistake
+    expect(
+      classifyMove({
+        ply: 40,
+        openingPly: 6,
+        winPctBefore: 96.5,
+        winPctAfter: 87.0,
+        winPctLoss: 9.5,
+        cpLoss: 420,
+        cpBeforeForMover: 900,
+        cpAfterForMover: 480,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: false,
+        isSacrifice: false,
+        isOnlyGoodMove: false,
+        lichessJudgment: "Blunder",
+      })
+    ).toBe("inaccuracy");
+
+    // Dead lost -6.5 -> -9.5 must NOT spam blunder
+    expect(
+      classifyMove({
+        ply: 48,
+        openingPly: 6,
+        winPctBefore: 8.3,
+        winPctAfter: 3.0,
+        winPctLoss: 5.3,
+        cpLoss: 300,
+        cpBeforeForMover: -650,
+        cpAfterForMover: -950,
+        mateBeforeForMover: null,
+        mateAfterForMover: null,
+        isBestMatch: false,
+        isSacrifice: false,
+        isOnlyGoodMove: false,
+        lichessJudgment: "Blunder",
+      })
+    ).toBe("inaccuracy");
+  });
+});

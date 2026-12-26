@@ -65,6 +65,8 @@ export type LossReason =
 export interface LichessEvalEntry {
   eval?: number;
   mate?: number;
+  secondEval?: number;
+  secondMate?: number;
   best?: string;
   variation?: string;
   judgment?: {

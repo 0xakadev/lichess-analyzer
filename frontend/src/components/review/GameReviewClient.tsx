@@ -336,7 +336,8 @@ export function GameReviewClient({
     const sans = data.analyzed.moves.map((m) => m.san);
     setStockfishProgress({ current: 0, total: sans.length });
     try {
-      const evals = await sfRef.current.analyzeGame(sans, 12, (cur, total) => {
+      const reviewDepth = Math.min(16, Math.max(12, settings.defaultDepth - 4));
+      const evals = await sfRef.current.analyzeGame(sans, reviewDepth, (cur, total) => {
         if (!stockfishCancelledRef.current) {
           setStockfishProgress({ current: cur, total });
         }

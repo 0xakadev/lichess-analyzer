@@ -65,6 +65,12 @@ export function sanitizeSubmittedAnalysis(
     if (typeof rec.mate === "number" && Number.isFinite(rec.mate)) {
       clean.mate = Math.max(-100, Math.min(100, Math.trunc(rec.mate)));
     }
+    if (typeof rec.secondEval === "number" && Number.isFinite(rec.secondEval)) {
+      clean.secondEval = Math.max(-10000, Math.min(10000, Math.round(rec.secondEval)));
+    }
+    if (typeof rec.secondMate === "number" && Number.isFinite(rec.secondMate)) {
+      clean.secondMate = Math.max(-100, Math.min(100, Math.trunc(rec.secondMate)));
+    }
     if (clean.eval === undefined && clean.mate === undefined) {
       return { ok: false, error: `Entry at ply ${i} must provide numeric eval or mate` };
     }

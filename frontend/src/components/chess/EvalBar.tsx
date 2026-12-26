@@ -20,7 +20,7 @@ export function EvalBar({
   if (typeof mateWhite === "number" && mateWhite !== 0) {
     whitePct = mateWhite > 0 ? 100 : 0;
   } else if (typeof cpWhite === "number") {
-    whitePct = 50 + 50 * (2 / (1 + Math.exp(-0.0038 * cpWhite)) - 1);
+    whitePct = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cpWhite)) - 1);
     whitePct = Math.max(4, Math.min(96, whitePct));
   }
 

@@ -9,14 +9,14 @@ export const BADGE_CONFIG: Record<
     symbol: "!!",
     color: "#21b698",
     bg: "rgba(33, 182, 152, 0.18)",
-    desc: "A strong piece sacrifice",
+    desc: "Game-impacting piece sacrifice",
   },
   great: {
     label: "Great",
     symbol: "!",
     color: "#7392b7",
     bg: "rgba(115, 146, 183, 0.18)",
-    desc: "Critical game-changing or saving move",
+    desc: "Critical only-move or tactical resource",
   },
   best: {
     label: "Best",
@@ -28,8 +28,8 @@ export const BADGE_CONFIG: Record<
   excellent: {
     label: "Excellent",
     symbol: "👍",
-    color: "#81b64c",
-    bg: "rgba(129, 182, 76, 0.14)",
+    color: "#96bc4b",
+    bg: "rgba(150, 188, 75, 0.16)",
     desc: "Nearly as strong as best",
   },
   good: {
@@ -72,7 +72,7 @@ export const BADGE_CONFIG: Record<
     symbol: "×",
     color: "#ef5b4c",
     bg: "rgba(239, 91, 76, 0.18)",
-    desc: "Missed a tactical win or punishment",
+    desc: "Missed forced mate or tactical punishment",
   },
   blunder: {
     label: "Blunder",

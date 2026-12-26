@@ -278,4 +278,42 @@ describe("StockfishClient", () => {
 
     sf.destroy();
   });
+
+  test("analyzeGame requests MultiPV 2 and attaches secondEval for strict only-move detection", async () => {
+    const startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const worker = new MockStockfishWorker((fen) => {
+      if (fen === startFen) {
+        return {
+          score: "cp 30",
+          best: "e2e4",
+          pv: "e2e4 e7e5",
+          depth: 14,
+          lines: [
+            { multipv: 1, score: "cp 30", pv: "e2e4 e7e5" },
+            { multipv: 2, score: "cp -95", pv: "a2a3 e7e5" },
+          ],
+        };
+      }
+      return {
+        score: "cp -20",
+        best: "e7e5",
+        pv: "e7e5 g1f3",
+        depth: 14,
+        lines: [
+          { multipv: 1, score: "cp -20", pv: "e7e5 g1f3" },
+          { multipv: 2, score: "cp -40", pv: "c7c5 g1f3" },
+        ],
+      };
+    });
+
+    const sf = new StockfishClient(() => worker);
+    const evals = await sf.analyzeGame(["e4", "e5"], 14);
+    expect(worker.commands).toContain("setoption name MultiPV value 2");
+    expect(evals[0].best).toBe("e2e4");
+    expect(evals[0].secondEval).toBe(-95);
+    // Black to move after 1. e4: cp -40 => White perspective +40
+    expect(evals[1].secondEval).toBe(40);
+
+    sf.destroy();
+  });
 });

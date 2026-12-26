@@ -8,7 +8,9 @@ export function evalToCp(entry: LichessEvalEntry | null | undefined): number {
   if (typeof entry.mate === "number") {
     if (entry.mate === 0) return 0;
     const sign = entry.mate > 0 ? 1 : -1;
-    const mag = Math.max(0, 1200 - Math.abs(entry.mate) * 15);
+    const dist = Math.max(1, Math.abs(entry.mate));
+    // Monotonic mate scoring strictly above MAX_CP (1500) so distant mates (e.g. M50) never decay below normal evals
+    const mag = Math.max(1520, 2000 - Math.min(480, (dist - 1) * 12));
     return sign * mag;
   }
   if (typeof entry.eval === "number") {
@@ -94,12 +96,14 @@ export interface ClassifyMoveInput {
   mateAfterForMover: number | null;
   isBestMatch: boolean;
   isSacrifice: boolean;
+  sacrificedValue?: number;
   isOnlyGoodMove: boolean;
   isInterestingCandidate?: boolean;
   foundCriticalPunishment?: boolean;
   isCheckmate?: boolean;
   isForcedMove?: boolean;
   prevOpponentWinPctLoss?: number;
+  multiPvWinPctGap?: number | null;
   lichessJudgment: string | null;
 }
 
@@ -117,60 +121,78 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     mateAfterForMover,
     isBestMatch,
     isSacrifice,
+    sacrificedValue = 0,
     isOnlyGoodMove,
     isInterestingCandidate = false,
     foundCriticalPunishment = false,
     isCheckmate = false,
     isForcedMove = false,
+    prevOpponentWinPctLoss = 0,
+    multiPvWinPctGap = null,
     lichessJudgment,
   } = input;
 
+  // 1) Checkmate delivery: never brilliant (no opponent reply); great only on critical/only-move finish
   if (isCheckmate) {
-    if (isSacrifice && ply >= 6) return "brilliant";
     if ((isOnlyGoodMove || foundCriticalPunishment) && ply >= 6) return "great";
     return "best";
   }
 
+  // 2) Single legal evasion out of check
   if (isForcedMove) {
-    return isBestMatch || winPctLoss <= 1 ? "best" : "good";
+    return "best";
   }
 
-  if (ply < openingPly && winPctLoss < 8 && lichessJudgment !== "Blunder" && lichessJudgment !== "Mistake") {
+  // 3) Book theory move
+  if (
+    ply < openingPly &&
+    winPctLoss <= 4.5 &&
+    cpAfterForMover >= -80 &&
+    lichessJudgment !== "Blunder" &&
+    lichessJudgment !== "Mistake"
+  ) {
     return "book";
   }
 
-  // Brilliant: sacrifice of material that keeps winning or balanced position and matches/near-matches best
+  // 4) Brilliant (!!): strict, rare, game-impacting verified sacrifice
   if (
     isSacrifice &&
-    winPctLoss <= 2.5 &&
-    cpAfterForMover >= -40 &&
     ply >= 6 &&
-    !(cpBeforeForMover > 700 && cpAfterForMover > 500)
+    (isBestMatch || (winPctLoss <= 1.2 && cpLoss <= 20)) &&
+    lichessJudgment === null &&
+    (multiPvWinPctGap === null || cpBeforeForMover <= 150 || multiPvWinPctGap >= 3.0) &&
+    (mateBeforeForMover === null || mateBeforeForMover <= 0) &&
+    (cpBeforeForMover <= 280 ||
+      (cpBeforeForMover <= 420 &&
+        (sacrificedValue >= 9 ||
+          (mateAfterForMover !== null && mateAfterForMover > 0 && mateAfterForMover <= 8)))) &&
+    (cpAfterForMover >= 35 ||
+      (mateAfterForMover !== null && mateAfterForMover > 0) ||
+      (cpBeforeForMover <= -70 && cpAfterForMover >= -20))
   ) {
     return "brilliant";
   }
 
-  // Great: punishes an opponent's critical mistake/blunder with the precise resource, or finds the only holding move
+  // 5) Great (!): strict only-move or non-trivial turning-point punishment
   if (
-    (isBestMatch || winPctLoss <= 1.2) &&
-    ply >= 6 &&
+    ply >= Math.max(6, openingPly) &&
+    (isBestMatch || (lichessJudgment === null && winPctLoss <= 0.8 && cpLoss <= 12)) &&
+    winPctBefore <= 90 &&
     (isOnlyGoodMove || foundCriticalPunishment)
   ) {
     return "great";
   }
 
-  // Interesting / Tricky (!?): sharp, double-edged or speculative move that poses practical problems
+  // 6) Still-forced-mate continuation
   if (
-    isInterestingCandidate &&
-    !isBestMatch &&
-    ply >= Math.max(6, openingPly) &&
-    winPctLoss >= 2.3 &&
-    winPctLoss < 6.5 &&
-    cpAfterForMover >= -90 &&
-    lichessJudgment !== "Blunder" &&
-    lichessJudgment !== "Mistake"
+    mateBeforeForMover !== null &&
+    mateBeforeForMover > 0 &&
+    mateAfterForMover !== null &&
+    mateAfterForMover > 0
   ) {
-    return "interesting";
+    if (isBestMatch || mateAfterForMover <= mateBeforeForMover) return "best";
+    if (mateAfterForMover <= mateBeforeForMover + 2) return "excellent";
+    return "good";
   }
 
   const droppedForcedMate =
@@ -179,43 +201,87 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     mateBeforeForMover <= 6 &&
     (mateAfterForMover === null || mateAfterForMover <= 0);
 
-  // Dampen already-decided positions (+9.0 -> +6.5) when no forced mate was thrown
-  if (!droppedForcedMate && winPctBefore >= 96 && winPctAfter >= 91 && lichessJudgment !== "Blunder") {
-    if (isBestMatch || winPctLoss <= 0.8) return "best";
-    if (winPctLoss <= 2.5) return "excellent";
-    return "good";
+  // 7) Overwhelmingly won position dampening (+9.0 -> +4.5 stays winning, not blunder/mistake)
+  if (!droppedForcedMate && winPctAfter >= 86) {
+    if (isBestMatch || (winPctLoss <= 0.6 && cpLoss <= 15)) return "best";
+    if (winPctLoss <= 2.2) return "excellent";
+    if (winPctLoss <= 6.0) return "good";
+    return "inaccuracy";
   }
 
-  // Missed mate or big win opportunity -> miss
+  // 8) Already hopelessly lost position dampening (-6.5 -> -9.5 avoids blunder spam)
+  if (winPctBefore <= 9 && cpBeforeForMover <= -500) {
+    if (isBestMatch || winPctLoss <= 0.8) return "best";
+    if (winPctLoss <= 2.5) return "excellent";
+    if (winPctLoss <= 5.0) return "good";
+    return "inaccuracy";
+  }
+
+  // 9) Interesting / Tricky (!?): sharp, double-edged practical move
   if (
-    (droppedForcedMate && winPctLoss >= 8) ||
-    (winPctBefore >= 68 && winPctAfter >= 38 && winPctLoss >= 14 && !isBestMatch)
+    isInterestingCandidate &&
+    !isBestMatch &&
+    ply >= Math.max(8, openingPly) &&
+    winPctLoss > 2.0 &&
+    winPctLoss < 5.0 &&
+    cpAfterForMover >= -65 &&
+    lichessJudgment !== "Blunder" &&
+    lichessJudgment !== "Mistake"
+  ) {
+    return "interesting";
+  }
+
+  // 10) Miss (×): missed forced mate or missed tactical punishment
+  if (
+    !isBestMatch &&
+    ((droppedForcedMate && winPctAfter >= 40 && (winPctLoss >= 8 || cpAfterForMover < 450)) ||
+      (prevOpponentWinPctLoss >= 15 &&
+        winPctBefore >= 66 &&
+        winPctAfter >= 38 &&
+        winPctAfter <= 76 &&
+        winPctLoss >= 12) ||
+      (winPctBefore >= 72 &&
+        winPctAfter >= 42 &&
+        winPctAfter <= 62 &&
+        winPctLoss >= 15 &&
+        cpBeforeForMover <= 450))
   ) {
     return "miss";
   }
 
-  // Respect severe Lichess judgments or steep win% drops
+  // 11) Blunder (??)
   if (
-    lichessJudgment === "Blunder" ||
     winPctLoss >= 20 ||
-    (mateBeforeForMover === null && mateAfterForMover !== null && mateAfterForMover < 0 && mateAfterForMover >= -6 && cpBeforeForMover > -350)
+    (mateBeforeForMover === null &&
+      mateAfterForMover !== null &&
+      mateAfterForMover < 0 &&
+      mateAfterForMover >= -6 &&
+      cpBeforeForMover > -300 &&
+      winPctBefore >= 20) ||
+    (droppedForcedMate && winPctAfter < 40)
   ) {
     return "blunder";
   }
 
-  if (lichessJudgment === "Mistake" || winPctLoss >= 10) {
+  // 12) Mistake (?)
+  if (winPctLoss >= 10 || (lichessJudgment === "Blunder" && winPctLoss >= 8.5)) {
     return "mistake";
   }
 
-  if (lichessJudgment === "Inaccuracy" || winPctLoss >= 5) {
+  // 13) Inaccuracy (?!)
+  if (
+    winPctLoss >= 5 ||
+    ((lichessJudgment === "Mistake" || lichessJudgment === "Inaccuracy") && winPctLoss >= 3.5)
+  ) {
     return "inaccuracy";
   }
 
-  if (isBestMatch || (winPctLoss <= 0.8 && cpLoss <= 15)) {
+  // 14) Best / Excellent / Good
+  if (isBestMatch || (winPctLoss <= 0.6 && cpLoss <= 12)) {
     return "best";
   }
 
-  if (winPctLoss <= 2.2) {
+  if (winPctLoss <= 2.0) {
     return "excellent";
   }
 
