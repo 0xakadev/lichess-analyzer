@@ -2,6 +2,7 @@
   "name": "lichess-analyzer",
   "private": true,
   "version": "1.0.0",
+  "license": "MIT",
   "scripts": {
     "db:start": "bun run scripts/ensure-postgres.ts start",
     "db:stop": "bun run scripts/ensure-postgres.ts stop",

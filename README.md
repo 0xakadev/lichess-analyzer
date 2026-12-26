@@ -127,3 +127,7 @@ All endpoints are mounted under `/api`:
 - **AI Development Credit:** **Gemini** (Google Gemini) — AI-assisted architecture, implementation, debugging, and performance optimization.
 - **Author:** **Aka Dev** ([github.com/0xakadev](https://github.com/0xakadev))
 - **Open-Source Projects & APIs:** [Lichess API](https://lichess.org/api), [Stockfish](https://stockfishchess.org/) / `stockfish.js`, [Chessground](https://github.com/lichess-org/chessground), [chess.js](https://github.com/jhlywa/chess.js), and [shadcn/ui](https://ui.shadcn.com/).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
