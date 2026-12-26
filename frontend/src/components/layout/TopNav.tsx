@@ -111,7 +111,7 @@ export function TopNav() {
                   title={`Board: ${t.label}`}
                   aria-label={`Board theme ${t.label}`}
                   className={cn(
-                    "w-3.5 h-3.5 rounded-full cursor-pointer transition-all",
+                    "w-3.5 h-3.5 rounded-full cursor-pointer transition-[transform,box-shadow,opacity] duration-[160ms] ease-[var(--ease-out)]",
                     boardTheme === t.value
                       ? "ring-2 ring-brand ring-offset-1 ring-offset-card scale-105"
                       : "opacity-60 hover:opacity-100"

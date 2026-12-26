@@ -31,6 +31,8 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
     expect(html).toContain("Sync Now");
     expect(html).toContain("bg-brand");
     expect(html).toContain("data-slot=\"button\"");
+    expect(html).toContain("active:scale-[0.97]");
+    expect(html).not.toContain("transition-all");
     expect(html).toContain("bg-destructive");
   });
 
@@ -92,7 +94,9 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
     expect(html).toContain("[&amp;_option]:bg-card");
     expect(html).toContain("hover:text-foreground");
     expect(html).toContain("data-slot=\"skeleton\"");
-    expect(html).toContain("width:68%");
+    expect(html).toContain("role=\"progressbar\"");
+    expect(html).toContain("aria-valuenow=\"68\"");
+    expect(html).toContain("scaleX(0.68)");
     expect(html).toContain("Sicilian Defense");
   });
 
@@ -129,6 +133,8 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
     expect(html).toContain("Winner");
     expect(html).toContain("Checkmate");
     expect(html).toContain("Evaluation: +2.3");
+    expect(html).toContain("role=\"meter\"");
+    expect(html).toContain("scaleY(");
     expect(html).toContain("6W (60%)");
     expect(html).toContain("3L (30%)");
   });

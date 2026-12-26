@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -54,6 +54,15 @@ export function RightSidebar() {
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
+
   const collapsed = settings.sidebarCollapsed;
   const isSyncing = syncState?.status === "running";
   const dbCount = syncState?.totalInDb ?? syncState?.analyzedCount ?? 0;
@@ -77,12 +86,12 @@ export function RightSidebar() {
             aria-label={isSyncing ? "Cancel sync" : "Sync games"}
             title={isSyncing ? "Cancel sync" : "Sync games"}
             className={cn(
-              "size-7",
+              "size-9",
               isSyncing &&
                 "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300 hover:bg-red-500/25"
             )}
           >
-            {isSyncing ? <X className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {isSyncing ? <X className="w-4 h-4" /> : <RefreshCw className="w-4 h-4" />}
           </Button>
           <Button
             variant="outline"
@@ -90,32 +99,36 @@ export function RightSidebar() {
             onClick={() => setSettingsOpen(true)}
             aria-label="Open settings"
             title="Settings"
-            className="size-7"
+            className="size-9"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-4 h-4" />
           </Button>
           <Button
             variant="outline"
             size="icon"
             onClick={() => setMobileOpen(true)}
             aria-label="Open navigation menu"
-            className="size-7"
+            className="size-9"
           >
-            <Menu className="w-3.5 h-3.5" />
+            <Menu className="w-4 h-4" />
           </Button>
         </div>
       </header>
 
       {/* Mobile Drawer (< md) */}
-      {mobileOpen && (
-        <div
-          className="md:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex justify-end"
-          onClick={() => setMobileOpen(false)}
+      <div
+        data-open={mobileOpen ? "true" : "false"}
+        aria-hidden={!mobileOpen}
+        inert={!mobileOpen || undefined}
+        className="md:hidden ui-drawer-backdrop fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex justify-end"
+        onClick={() => setMobileOpen(false)}
+      >
+        <aside
+          data-open={mobileOpen ? "true" : "false"}
+          aria-label="Mobile navigation drawer"
+          className="ui-drawer-panel w-64 h-full bg-card border-l border-border shadow-2xl flex flex-col justify-between p-3"
+          onClick={(e) => e.stopPropagation()}
         >
-          <aside
-            className="w-64 h-full bg-card border-l border-border shadow-2xl flex flex-col justify-between p-3"
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-border">
                 <div className="flex items-center gap-2">
@@ -135,7 +148,7 @@ export function RightSidebar() {
                   size="icon"
                   onClick={() => setMobileOpen(false)}
                   aria-label="Close navigation menu"
-                  className="size-7"
+                  className="size-8"
                 >
                   <X className="w-4 h-4" />
                 </Button>
@@ -148,9 +161,10 @@ export function RightSidebar() {
                     <Link
                       key={href}
                       href={href}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
-                        "flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs font-medium transition-colors",
+                        "flex items-center gap-2.5 px-2.5 py-2.5 rounded-md text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
                           ? "bg-accent text-accent-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
@@ -194,15 +208,14 @@ export function RightSidebar() {
                 </Button>
               </div>
             </div>
-          </aside>
-        </div>
-      )}
+        </aside>
+      </div>
 
       {/* Desktop Right Collapsible Sidebar (md+) */}
       <aside
         aria-label="Primary sidebar"
         className={cn(
-          "hidden md:flex order-last shrink-0 sticky top-0 h-screen border-l border-border bg-card/95 dark:bg-sidebar backdrop-blur-md flex-col justify-between transition-[width] duration-200 z-40",
+          "hidden md:flex order-last shrink-0 sticky top-0 h-screen border-l border-border bg-card/95 dark:bg-sidebar backdrop-blur-md flex-col justify-between transition-[width] duration-200 ease-[var(--ease-out)] z-40",
           collapsed ? "w-14" : "w-52"
         )}
       >
@@ -256,8 +269,9 @@ export function RightSidebar() {
                   href={href}
                   title={collapsed ? label : undefined}
                   aria-label={label}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex items-center rounded-md text-xs font-medium transition-colors whitespace-nowrap",
+                    "flex items-center rounded-md text-xs font-medium transition-colors whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                     collapsed ? "justify-center h-9 w-full" : "gap-2.5 px-2.5 py-2",
                     active
                       ? "bg-accent text-accent-foreground shadow-xs"

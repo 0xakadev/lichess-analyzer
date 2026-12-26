@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   ExternalLink,
@@ -105,10 +105,24 @@ export function SettingsPanel() {
 
   const [usernameDraft, setUsernameDraft] = useState(username);
   const [savedNotice, setSavedNotice] = useState(false);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     setUsernameDraft(username);
   }, [username, settingsOpen]);
+
+  useEffect(() => {
+    if (settingsOpen && !wasOpenRef.current) {
+      lastFocusedRef.current = document.activeElement as HTMLElement | null;
+      requestAnimationFrame(() => closeBtnRef.current?.focus());
+    } else if (!settingsOpen && wasOpenRef.current) {
+      lastFocusedRef.current?.focus();
+      lastFocusedRef.current = null;
+    }
+    wasOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -118,8 +132,6 @@ export function SettingsPanel() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [settingsOpen, setSettingsOpen]);
-
-  if (!settingsOpen) return null;
 
   const isSyncing = syncState?.status === "running";
   const dbCount = syncState?.totalInDb ?? syncState?.analyzedCount ?? 0;
@@ -134,14 +146,18 @@ export function SettingsPanel() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex justify-end"
+      data-open={settingsOpen ? "true" : "false"}
+      aria-hidden={!settingsOpen}
+      inert={!settingsOpen || undefined}
+      className="ui-drawer-backdrop fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex justify-end"
       onClick={() => setSettingsOpen(false)}
       role="dialog"
       aria-modal="true"
       aria-label="User settings"
     >
       <aside
-        className="w-full max-w-[390px] h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col"
+        data-open={settingsOpen ? "true" : "false"}
+        className="ui-drawer-panel w-full max-w-[390px] h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -153,6 +169,7 @@ export function SettingsPanel() {
             </p>
           </div>
           <Button
+            ref={closeBtnRef}
             variant="ghost"
             size="icon"
             onClick={() => setSettingsOpen(false)}
@@ -167,8 +184,8 @@ export function SettingsPanel() {
         <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5 text-xs">
           {/* 1. Lichess Account */}
           <section className="space-y-2.5">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Lichess Account
+            <h3 className="text-xs font-semibold text-foreground">
+              Lichess account
             </h3>
             <form onSubmit={handleSaveUsername} className="flex gap-1.5">
               <Input
@@ -233,8 +250,8 @@ export function SettingsPanel() {
 
           {/* 2. Theme & Navigation */}
           <section className="space-y-2.5 pt-3 border-t border-border">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Appearance &amp; Navigation
+            <h3 className="text-xs font-semibold text-foreground">
+              Appearance
             </h3>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -307,12 +324,12 @@ export function SettingsPanel() {
 
           {/* 3. Board Colors, Piece Style & Border */}
           <section className="space-y-3 pt-3 border-t border-border">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Board &amp; Pieces
+            <h3 className="text-xs font-semibold text-foreground">
+              Chess board
             </h3>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Board Color</div>
+              <div className="text-[11px] font-medium mb-1.5">Board color</div>
               <div className="grid grid-cols-5 gap-1.5">
                 {BOARD_THEME_OPTIONS.map((t) => {
                   const active = settings.boardTheme === t.value;
@@ -322,7 +339,7 @@ export function SettingsPanel() {
                       type="button"
                       onClick={() => updateSettings({ boardTheme: t.value })}
                       className={cn(
-                        "flex flex-col items-center gap-1 p-1.5 rounded-md border cursor-pointer transition-colors",
+                        "flex flex-col items-center gap-1 p-1.5 rounded-md border cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
                           ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
                           : "border-border bg-background/60 hover:bg-muted/70"
@@ -342,7 +359,7 @@ export function SettingsPanel() {
             </div>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Piece Style</div>
+              <div className="text-[11px] font-medium mb-1.5">Piece style</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PIECE_STYLE_OPTIONS.map((p) => {
                   const active = settings.pieceStyle === p.value;
@@ -352,7 +369,7 @@ export function SettingsPanel() {
                       type="button"
                       onClick={() => updateSettings({ pieceStyle: p.value })}
                       className={cn(
-                        "flex items-center gap-2 p-2 rounded-md border text-left cursor-pointer transition-colors",
+                        "flex items-center gap-2 p-2 rounded-md border text-left cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
                           ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
                           : "border-border bg-background/60 hover:bg-muted/70"
@@ -383,7 +400,7 @@ export function SettingsPanel() {
             </div>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Board Border</div>
+              <div className="text-[11px] font-medium mb-1.5">Board border</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {BORDER_OPTIONS.map((b) => (
                   <button
@@ -391,7 +408,7 @@ export function SettingsPanel() {
                     type="button"
                     onClick={() => updateSettings({ boardBorder: b.value })}
                     className={cn(
-                      "py-2 px-2 rounded-md border text-center cursor-pointer transition-colors",
+                      "py-2 px-2 rounded-md border text-center cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                       settings.boardBorder === b.value
                         ? "border-foreground bg-accent/60 ring-1 ring-foreground/20"
                         : "border-border bg-background/60 hover:bg-muted/70"
@@ -508,7 +525,7 @@ export function SettingsPanel() {
 
           {/* 4. Defaults (Filters & Engine) */}
           <section className="space-y-2.5 pt-3 border-t border-border">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <h3 className="text-xs font-semibold text-foreground">
               Defaults
             </h3>
             <div className="grid grid-cols-3 gap-2">

@@ -18,7 +18,11 @@ export function SyncBanner() {
     const dbCount = syncState.totalInDb ?? syncState.analyzedCount ?? 0;
 
     return (
-      <div className="bg-card border-b border-brand/35">
+      <div
+        role="status"
+        aria-live="polite"
+        className="ui-banner-enter bg-card border-b border-brand/35"
+      >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-3 text-xs">
           <Loader2 className="w-4 h-4 animate-spin text-brand shrink-0" />
           <div className="flex-1 min-w-0 space-y-1.5">
@@ -54,7 +58,9 @@ export function SyncBanner() {
     const isErr = syncNotice.type === "error";
     return (
       <div
-        className={`border-b ${
+        role={isErr ? "alert" : "status"}
+        aria-live={isErr ? "assertive" : "polite"}
+        className={`ui-banner-enter border-b ${
           isErr
             ? "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-200"
             : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-200"

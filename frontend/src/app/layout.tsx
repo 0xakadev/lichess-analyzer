@@ -85,6 +85,12 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-background text-foreground font-sans antialiased">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-semibold focus:text-primary-foreground focus:shadow-md"
+        >
+          Skip to main content
+        </a>
         <AppProvider
           initialUsername={initialUsername}
           initialTheme={initialTheme}
@@ -93,7 +99,7 @@ export default async function RootLayout({
           <div className="min-h-screen flex flex-col md:flex-row">
             <div className="flex-1 min-w-0 flex flex-col min-h-screen">
               <SyncBanner />
-              <main className="flex-1 w-full max-w-[1520px] mx-auto px-3 sm:px-5 py-3">
+              <main id="main-content" className="flex-1 w-full max-w-[1520px] mx-auto px-3 sm:px-5 py-3">
                 {children}
               </main>
               <footer className="border-t border-border py-3 px-4 text-[11px] text-muted-foreground mt-4">

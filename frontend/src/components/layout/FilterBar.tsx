@@ -47,58 +47,85 @@ export function FilterBar({
     <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5 pb-2.5 border-b border-border">
       <div className="flex flex-wrap items-center gap-2">
         {!hideSpeed && (
-          <div className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs">
-            {SPEEDS.map((s) => (
-              <button
-                key={s.value}
-                onClick={() => setFilters((f) => ({ ...f, speed: s.value }))}
-                className={cn(
-                  "px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
-                  filters.speed === s.value
-                    ? "bg-accent text-accent-foreground font-medium shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {s.label}
-              </button>
-            ))}
+          <div
+            role="group"
+            aria-label="Time control"
+            className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+          >
+            {SPEEDS.map((s) => {
+              const active = filters.speed === s.value;
+              return (
+                <button
+                  key={s.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilters((f) => ({ ...f, speed: s.value }))}
+                  className={cn(
+                    "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                    active
+                      ? "bg-accent text-accent-foreground font-medium shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
           </div>
         )}
 
         {!hideColor && (
-          <div className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs">
-            {COLORS.map((c) => (
+          <div
+            role="group"
+            aria-label="Piece color"
+            className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+          >
+            {COLORS.map((c) => {
+              const active = filters.color === c.value;
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilters((f) => ({ ...f, color: c.value }))}
+                  className={cn(
+                    "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                    active
+                      ? "bg-accent text-accent-foreground font-medium shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div
+          role="group"
+          aria-label="Date range"
+          className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs"
+        >
+          {DAYS.map((d) => {
+            const active = filters.days === d.value;
+            return (
               <button
-                key={c.value}
-                onClick={() => setFilters((f) => ({ ...f, color: c.value }))}
+                key={d.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilters((f) => ({ ...f, days: d.value }))}
                 className={cn(
-                  "px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
-                  filters.color === c.value
+                  "px-2 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 cursor-pointer",
+                  active
                     ? "bg-accent text-accent-foreground font-medium shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {c.label}
+                {d.label}
               </button>
-            ))}
-          </div>
-        )}
-
-        <div className="flex items-center gap-0.5 bg-card border border-border rounded-lg p-1 shadow-xs">
-          {DAYS.map((d) => (
-            <button
-              key={d.value}
-              onClick={() => setFilters((f) => ({ ...f, days: d.value }))}
-              className={cn(
-                "px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
-                filters.days === d.value
-                  ? "bg-accent text-accent-foreground font-medium shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {d.label}
-            </button>
-          ))}
+            );
+          })}
         </div>
 
         {hasActiveFilter && (

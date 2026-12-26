@@ -131,9 +131,8 @@ export function OverviewClient({
                   variant={
                     g.result === "win" ? "success" : g.result === "loss" ? "destructive" : "secondary"
                   }
-                  className="uppercase"
                 >
-                  {g.result}
+                  {g.result === "win" ? "Win" : g.result === "loss" ? "Loss" : "Draw"}
                 </Badge>
                 {g.status === "mate" && (
                   <SpecialChessBadge type="checkmate_dark" size="xs" showLabel={false} />
@@ -192,58 +191,56 @@ export function OverviewClient({
       <PageHeader title="Overview" subtitle="Ratings, accuracy, and top fixes." />
 
       {/* Profile Header */}
-      <Card className="mb-3">
-        <CardContent className="p-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-lg bg-secondary border border-border flex items-center justify-center text-2xl text-brand">
-              ♚
+      <div className="rounded-xl border border-border bg-card/70 px-4 py-3 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-lg bg-secondary border border-border flex items-center justify-center text-2xl text-brand">
+            ♚
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="font-heading text-xl font-bold tracking-tight">{data?.username ?? username}</h2>
+              {data?.profile?.profile?.flag && (
+                <Badge variant="secondary">{data.profile.profile.flag}</Badge>
+              )}
+              <a
+                href={`https://lichess.org/@/${encodeURIComponent(data?.username ?? username)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+              >
+                Lichess <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-heading text-xl font-bold tracking-tight">{data?.username ?? username}</h2>
-                {data?.profile?.profile?.flag && (
-                  <Badge variant="secondary">{data.profile.profile.flag}</Badge>
-                )}
-                <a
-                  href={`https://lichess.org/@/${encodeURIComponent(data?.username ?? username)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                >
-                  Lichess <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-              <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
-                <span>{data?.totalSyncedGames ?? 0} games analyzed</span>
-                {data?.profile?.playTime?.total ? (
-                  <span>Playtime: {playTimeHours(data.profile.playTime.total)}</span>
-                ) : null}
-                {data?.profile?.perfs?.puzzle ? (
-                  <span>
-                    Puzzle: <strong className="text-foreground">{data.profile.perfs.puzzle.rating}</strong>
-                  </span>
-                ) : null}
-                {data?.lastSyncedAt ? <span>Synced {formatRelativeDate(data.lastSyncedAt)}</span> : null}
-              </div>
+            <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 tabular-nums">
+              <span>{data?.totalSyncedGames ?? 0} games analyzed</span>
+              {data?.profile?.playTime?.total ? (
+                <span>Playtime: {playTimeHours(data.profile.playTime.total)}</span>
+              ) : null}
+              {data?.profile?.perfs?.puzzle ? (
+                <span>
+                  Puzzle: <strong className="text-foreground">{data.profile.perfs.puzzle.rating}</strong>
+                </span>
+              ) : null}
+              {data?.lastSyncedAt ? <span>Synced {formatRelativeDate(data.lastSyncedAt)}</span> : null}
             </div>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="brand" asChild>
-              <Link href="/patterns?tab=drills">
-                <Play className="w-3.5 h-3.5" />
-                Drill My Mistakes
-              </Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link href="/losses">
-                <ShieldAlert className="w-3.5 h-3.5 text-red-500" />
-                Loss Autopsy
-              </Link>
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="brand" asChild>
+            <Link href="/patterns?tab=drills">
+              <Play className="w-3.5 h-3.5" />
+              Practice mistakes
+            </Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/losses">
+              <ShieldAlert className="w-3.5 h-3.5 text-red-500" />
+              Loss autopsy
+            </Link>
+          </Button>
+        </div>
+      </div>
 
       <FilterBar />
 
@@ -290,11 +287,15 @@ export function OverviewClient({
               const rating = row?.currentRating ?? prof?.rating ?? "—";
               const prog = prof?.prog ?? 0;
               return (
-                <Link key={sp} href={`/reports?speed=${sp}`} className="block group">
-                  <Card className="h-full transition-colors group-hover:border-brand/60 group-hover:bg-accent/40 group-hover:text-card-foreground">
+                <Link
+                  key={sp}
+                  href={`/reports?speed=${sp}`}
+                  className="block rounded-xl focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <Card className="ui-card-interactive h-full">
                     <CardContent className="p-4">
                       <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                           {SPEED_ICONS[sp]}
                           {speedLabel(sp)}
                         </div>
@@ -333,9 +334,9 @@ export function OverviewClient({
           {/* Priority Improvement Insights */}
           {data.insights.length > 0 && (
             <div className="mb-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground mb-2">
                 <AlertTriangle className="w-3.5 h-3.5 text-brand" />
-                Top Priority Fixes
+                Priority fixes
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 {data.insights.map((ins) => {
@@ -346,18 +347,22 @@ export function OverviewClient({
                         ? "border-l-brand"
                         : "border-l-blue-500";
                   return (
-                    <Link key={ins.id} href={ins.href} className="block group">
-                      <Card className={`h-full border-l-[3px] ${borderTone} transition-colors group-hover:bg-accent/60 group-hover:text-card-foreground`}>
+                    <Link
+                      key={ins.id}
+                      href={ins.href}
+                      className="block rounded-xl focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      <Card className={`ui-card-interactive h-full border-l-[3px] ${borderTone}`}>
                         <CardContent className="p-4 h-full flex flex-col justify-between gap-2">
                           <div>
-                            <div className="text-[11px] font-bold uppercase tracking-wide text-brand mb-1">
+                            <div className="text-xs font-semibold text-brand mb-1 tabular-nums">
                               {ins.stat}
                             </div>
                             <h3 className="font-heading text-sm font-semibold leading-snug mb-1">{ins.title}</h3>
                             <p className="text-xs text-muted-foreground leading-relaxed">{ins.description}</p>
                           </div>
-                          <div className="text-[11px] text-blue-600 dark:text-blue-400 font-medium inline-flex items-center gap-1">
-                            Investigate <ArrowRight className="w-3 h-3" />
+                          <div className="text-[11px] text-blue-600 dark:text-blue-400 font-medium">
+                            Review pattern
                           </div>
                         </CardContent>
                       </Card>
@@ -388,13 +393,13 @@ export function OverviewClient({
                 <div>
                   <div className="grid grid-cols-2 gap-2 mb-2.5">
                     <div className="rounded-lg bg-secondary/70 border border-border p-2 text-center">
-                      <div className="text-[10px] uppercase text-muted-foreground">Avg Accuracy</div>
+                      <div className="text-[11px] text-muted-foreground">Average accuracy</div>
                       <div className="font-heading text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                         {s.avgAccuracy !== null ? `${s.avgAccuracy}%` : "—"}
                       </div>
                     </div>
                     <div className="rounded-lg bg-secondary/70 border border-border p-2 text-center">
-                      <div className="text-[10px] uppercase text-muted-foreground">Avg ACPL</div>
+                      <div className="text-[11px] text-muted-foreground">Average ACPL</div>
                       <div className="font-heading text-lg font-bold tabular-nums">{s.avgAcpl ?? "—"}</div>
                     </div>
                   </div>

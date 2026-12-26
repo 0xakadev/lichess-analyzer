@@ -14,12 +14,19 @@ function Progress({
   return (
     <div
       data-slot="progress"
+      role="progressbar"
+      aria-valuenow={clamped}
+      aria-valuemin={0}
+      aria-valuemax={100}
       className={cn("relative h-1.5 w-full overflow-hidden rounded-full bg-secondary", className)}
     >
       <div
         data-slot="progress-indicator"
-        className={cn("h-full rounded-full bg-primary transition-all duration-300", indicatorClassName)}
-        style={{ width: `${clamped}%` }}
+        className={cn(
+          "h-full w-full origin-left rounded-full bg-primary transition-transform duration-300 ease-[var(--ease-out)]",
+          indicatorClassName
+        )}
+        style={{ transform: `scaleX(${clamped / 100})` }}
       />
     </div>
   );

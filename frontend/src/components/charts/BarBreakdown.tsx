@@ -28,13 +28,13 @@ export function BarBreakdown({
         title={`${wins}W / ${draws}D / ${losses}L`}
       >
         {wins > 0 && (
-          <div className="bg-emerald-500 h-full transition-all" style={{ width: `${wPct}%` }} />
+          <div className="bg-emerald-500 h-full transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${wPct}%` }} />
         )}
         {draws > 0 && (
-          <div className="bg-muted-foreground/45 h-full transition-all" style={{ width: `${dPct}%` }} />
+          <div className="bg-muted-foreground/45 h-full transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${dPct}%` }} />
         )}
         {losses > 0 && (
-          <div className="bg-red-500 h-full transition-all" style={{ width: `${lPct}%` }} />
+          <div className="bg-red-500 h-full transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${lPct}%` }} />
         )}
       </div>
       {showLegend && (

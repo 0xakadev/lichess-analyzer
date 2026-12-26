@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -54,6 +54,15 @@ export function ExpandablePanel({
   children: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasExpandedRef = useRef(false);
+
+  useEffect(() => {
+    if (!expanded && wasExpandedRef.current) {
+      triggerRef.current?.focus();
+    }
+    wasExpandedRef.current = expanded;
+  }, [expanded]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -87,6 +96,7 @@ export function ExpandablePanel({
           <div className="flex items-center gap-1.5 shrink-0">
             {headerRight}
             <Button
+              ref={triggerRef}
               type="button"
               variant="ghost"
               size="icon"
@@ -126,14 +136,14 @@ export function ExpandablePanel({
 
       {expanded && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] p-2.5 sm:p-5 flex items-center justify-center"
+          className="ui-modal-backdrop fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] p-2.5 sm:p-5 flex items-center justify-center"
           onClick={() => setExpanded(false)}
           role="dialog"
           aria-modal="true"
           aria-label={typeof title === "string" ? title : "Expanded panel"}
         >
           <div
-            className="w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
+            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-muted/30">
