@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
+import { playChessSound } from "@/lib/chessAudio";
 import { useApp } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, PatternEventItem } from "@/lib/types";
@@ -64,7 +65,7 @@ export function PatternsClient({
   initialTab?: "mistakes" | "missed" | "drills";
   initialType?: string | null;
 }) {
-  const { username, filters, refreshTick } = useApp();
+  const { username, filters, refreshTick, settings } = useApp();
   const [tab, setTab] = useState<"mistakes" | "missed" | "drills">(initialTab);
   const [selectedType, setSelectedType] = useState<string | null>(initialType);
   const [data, setData] = useState<PatternsResponse | null>(initialData);
@@ -114,16 +115,19 @@ export function PatternsClient({
     setDrillLastMove(null);
   };
 
-  const handleDrillMove = (from: string, to: string, _san: string, uci: string, fenAfter: string) => {
+  const handleDrillMove = (from: string, to: string, san: string, uci: string, fenAfter: string) => {
     if (!currentDrill) return;
     if (drillStatus === "correct" || drillStatus === "revealed") return;
+    const opts = { enabled: settings.soundEnabled, volume: settings.soundVolume };
     setScore((s) => ({ ...s, attempts: s.attempts + 1 }));
     if (uci.slice(0, 4) === currentDrill.best_uci.slice(0, 4)) {
+      playChessSound(san.endsWith("#") ? "checkmate" : "correct", opts);
       setDrillStatus("correct");
       setScore((s) => ({ ...s, solved: s.solved + 1 }));
       setDrillFenOverride(fenAfter);
       setDrillLastMove([from, to]);
     } else {
+      playChessSound("wrong", opts);
       setDrillStatus("wrong");
     }
   };

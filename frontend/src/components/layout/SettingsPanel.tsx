@@ -11,8 +11,11 @@ import {
   RefreshCw,
   RotateCcw,
   Sun,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { playChessSound } from "@/lib/chessAudio";
 import { useApp } from "@/lib/context";
 import type {
   AnimationSpeed,
@@ -443,6 +446,63 @@ export function SettingsPanel() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] font-medium inline-flex items-center gap-1.5">
+                {settings.soundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 text-muted-foreground" />
+                )}
+                Sound Effects
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.soundEnabled}
+                onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
+                  settings.soundEnabled
+                    ? "bg-emerald-500/80 border-emerald-600/40"
+                    : "bg-neutral-300 dark:bg-muted border-neutral-400/70 dark:border-border"
+                )}
+              >
+                <span
+                  className={cn(
+                    "pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform",
+                    settings.soundEnabled ? "translate-x-4" : "translate-x-0.5"
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className={cn("flex items-center gap-2 transition-opacity", !settings.soundEnabled && "opacity-50")}>
+              <span className="text-[10px] text-muted-foreground shrink-0 w-12">Volume</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(settings.soundVolume * 100)}
+                onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) / 100 })}
+                aria-label="Sound volume"
+                className="flex-1 h-1.5 accent-emerald-500 cursor-pointer"
+              />
+              <span className="text-[10px] font-mono tabular-nums text-muted-foreground w-8 text-right">
+                {Math.round(settings.soundVolume * 100)}%
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="h-6 px-2 text-[10px]"
+                onClick={() => playChessSound("capture", { enabled: true, volume: settings.soundVolume || 0.7 })}
+                title="Preview chess sound"
+              >
+                Test
+              </Button>
             </div>
           </section>
 

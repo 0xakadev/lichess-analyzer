@@ -14,6 +14,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
+import { playMoveAudio } from "@/lib/chessAudio";
 import { useApp } from "@/lib/context";
 import { formatEvalScore } from "@/lib/format";
 import type { GlobalFilters } from "@/lib/types";
@@ -123,7 +124,7 @@ export function OpeningsClient({
   initialSide?: "white" | "black";
   initialEco?: string | null;
 }) {
-  const { username, filters, refreshTick } = useApp();
+  const { username, filters, refreshTick, settings } = useApp();
   const [side, setSide] = useState<"white" | "black">(initialSide);
   const [currentFen, setCurrentFen] = useState(START_FEN);
   const [history, setHistory] = useState<string[]>([START_FEN]);
@@ -206,7 +207,8 @@ export function OpeningsClient({
     }
   };
 
-  const handleBoardMove = (_from: string, _to: string, _san: string, _uci: string, fenAfter: string) => {
+  const handleBoardMove = (_from: string, _to: string, san: string, _uci: string, fenAfter: string) => {
+    playMoveAudio({ san }, { enabled: settings.soundEnabled, volume: settings.soundVolume });
     navigateFen(fenAfter);
   };
 

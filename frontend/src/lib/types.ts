@@ -47,6 +47,8 @@ export interface UserSettings {
   boardBorder: BoardBorderStyle;
   showCoordinates: boolean;
   animationSpeed: AnimationSpeed;
+  soundEnabled: boolean;
+  soundVolume: number;
   defaultFilters: GlobalFilters;
   defaultDepth: number;
   defaultMultiPv: number;

@@ -19,8 +19,11 @@ import {
   RotateCcw,
   Settings,
   Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { playChessSound, playMoveAudio } from "@/lib/chessAudio";
 import { useApp } from "@/lib/context";
 import { formatEvalScore } from "@/lib/format";
 import {
@@ -247,7 +250,9 @@ export function AnalysisBoardClient({
   initialPgn?: string;
   initialOrientation?: "white" | "black";
 }) {
-  const { username, settings, setSettingsOpen } = useApp();
+  const { username, settings, updateSettings, setSettingsOpen } = useApp();
+  const soundOptsRef = useRef({ enabled: settings.soundEnabled, volume: settings.soundVolume });
+  soundOptsRef.current = { enabled: settings.soundEnabled, volume: settings.soundVolume };
 
   const initialState = useMemo(() => {
     if (initialPgn && initialPgn.trim()) {
@@ -567,23 +572,60 @@ export function AnalysisBoardClient({
   }, [showArrows, engineEnabled, displayedLines, hoveredPvIdx, showThreat, threatResult, activeFen]);
 
   // Tree navigation handlers
-  const goStart = useCallback(() => setActiveNodeId(getStartNodeId(tree)), [tree]);
+  const playNodeSound = useCallback((san?: string | null) => {
+    const opts = soundOptsRef.current;
+    if (san) {
+      playMoveAudio({ san }, opts);
+    } else {
+      playChessSound("move", opts);
+    }
+  }, []);
+
+  const selectNode = useCallback(
+    (id: string) => {
+      if (id === activeNodeId) return;
+      setActiveNodeId(id);
+      playNodeSound(tree.nodes[id]?.san ?? null);
+    },
+    [activeNodeId, tree, playNodeSound]
+  );
+
+  const goStart = useCallback(() => {
+    const target = getStartNodeId(tree);
+    if (target !== activeNodeId) {
+      setActiveNodeId(target);
+      playChessSound("move", soundOptsRef.current);
+    }
+  }, [tree, activeNodeId]);
   const goPrev = useCallback(() => {
     const p = getParentId(tree, activeNodeId);
-    if (p) setActiveNodeId(p);
-  }, [tree, activeNodeId]);
+    if (p) {
+      setActiveNodeId(p);
+      playNodeSound(tree.nodes[p]?.san ?? null);
+    }
+  }, [tree, activeNodeId, playNodeSound]);
   const goNext = useCallback(() => {
     const c = getMainChildId(tree, activeNodeId);
-    if (c) setActiveNodeId(c);
-  }, [tree, activeNodeId]);
-  const goEnd = useCallback(() => setActiveNodeId(getEndNodeId(tree, activeNodeId)), [tree, activeNodeId]);
+    if (c) {
+      setActiveNodeId(c);
+      playNodeSound(tree.nodes[c]?.san ?? null);
+    }
+  }, [tree, activeNodeId, playNodeSound]);
+  const goEnd = useCallback(() => {
+    const target = getEndNodeId(tree, activeNodeId);
+    if (target !== activeNodeId) {
+      setActiveNodeId(target);
+      playNodeSound(tree.nodes[target]?.san ?? null);
+    }
+  }, [tree, activeNodeId, playNodeSound]);
 
   const handleBoardMove = useCallback(
-    (from: string, to: string, _san: string, uci: string) => {
+    (from: string, to: string, san: string, uci: string) => {
       const res = playMove(tree, activeNodeId, { from, to, promotion: uci[4] });
       if (res) {
         setTree(res.tree);
         setActiveNodeId(res.nodeId);
+        playMoveAudio({ san }, soundOptsRef.current);
       }
     },
     [tree, activeNodeId]
@@ -595,6 +637,7 @@ export function AnalysisBoardClient({
       if (res) {
         setTree(res.tree);
         setActiveNodeId(res.nodeId);
+        playMoveAudio({ san: res.tree.nodes[res.nodeId]?.san ?? san }, soundOptsRef.current);
       }
     },
     [tree, activeNodeId]
@@ -607,8 +650,9 @@ export function AnalysisBoardClient({
       const res = playUciSequence(tree, activeNodeId, seq);
       setTree(res.tree);
       setActiveNodeId(res.nodeId);
+      playNodeSound(res.tree.nodes[res.nodeId]?.san ?? null);
     },
-    [tree, activeNodeId]
+    [tree, activeNodeId, playNodeSound]
   );
 
   const handlePromote = useCallback(() => {
@@ -870,6 +914,20 @@ export function AnalysisBoardClient({
                 aria-label="Reset board"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-7"
+                onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
+                title={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
+                aria-label={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
+              >
+                {settings.soundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 text-muted-foreground" />
+                )}
               </Button>
               <Button
                 variant="outline"
@@ -1171,7 +1229,7 @@ export function AnalysisBoardClient({
                           {row.white ? (
                             <button
                               type="button"
-                              onClick={() => setActiveNodeId(row.white!.id)}
+                              onClick={() => selectNode(row.white!.id)}
                               className={cn(
                                 "px-2.5 py-1.5 text-left cursor-pointer transition-colors",
                                 row.white.id === activeNodeId
@@ -1187,7 +1245,7 @@ export function AnalysisBoardClient({
                           {row.black ? (
                             <button
                               type="button"
-                              onClick={() => setActiveNodeId(row.black!.id)}
+                              onClick={() => selectNode(row.black!.id)}
                               className={cn(
                                 "px-2.5 py-1.5 text-left cursor-pointer transition-colors",
                                 row.black.id === activeNodeId
@@ -1209,7 +1267,7 @@ export function AnalysisBoardClient({
                                   tree={tree}
                                   startNodeId={varId}
                                   activeNodeId={activeNodeId}
-                                  onSelect={setActiveNodeId}
+                                  onSelect={selectNode}
                                 />
                               </div>
                             ))}
@@ -1219,7 +1277,7 @@ export function AnalysisBoardClient({
                                   tree={tree}
                                   startNodeId={varId}
                                   activeNodeId={activeNodeId}
-                                  onSelect={setActiveNodeId}
+                                  onSelect={selectNode}
                                 />
                               </div>
                             ))}

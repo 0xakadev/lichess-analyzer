@@ -218,3 +218,186 @@
 .recharts-tooltip-item-unit {
   color: var(--popover-foreground) !important;
 }
+
+/* --- Chessboard Move, Check & Checkmate Animations --- */
+@keyframes chess-board-impact {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  36% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  54% {
+    transform: translate3d(-3px, -1px, 0);
+  }
+  72% {
+    transform: translate3d(2px, 2px, 0);
+  }
+  88% {
+    transform: translate3d(-1px, 0, 0);
+  }
+}
+
+@keyframes chess-mate-shockwave {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(3.1);
+    opacity: 0;
+  }
+}
+
+@keyframes chess-mate-glow {
+  0%,
+  100% {
+    box-shadow: inset 0 0 18px rgba(220, 38, 38, 0.7), 0 0 12px rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    box-shadow: inset 0 0 28px rgba(239, 68, 68, 0.95), 0 0 22px rgba(239, 68, 68, 0.72);
+  }
+}
+
+@keyframes chess-check-flash {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes chess-capture-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes chess-brilliant-ring {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.55) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.1) rotate(35deg);
+  }
+}
+
+@keyframes chess-badge-pop {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes chess-spark-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  70% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--tx, 40px), var(--ty, -40px), 0) scale(0.25)
+      rotate(var(--rot, 160deg));
+  }
+}
+
+@keyframes chess-banner-enter {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.92);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.02);
+  }
+  24% {
+    transform: translate(-50%, 0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.97);
+  }
+}
+
+.chess-fx-board-shake {
+  animation: chess-board-impact 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.chess-fx-mate-shockwave {
+  animation: chess-mate-shockwave 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.chess-fx-mate-glow {
+  animation: chess-mate-glow 1.6s ease-in-out infinite;
+}
+
+.chess-fx-check-flash {
+  animation: chess-check-flash 420ms ease-out forwards;
+}
+
+.chess-fx-capture-ring {
+  animation: chess-capture-ring 360ms ease-out forwards;
+}
+
+.chess-fx-brilliant-ring {
+  animation: chess-brilliant-ring 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.chess-fx-badge-pop {
+  animation: chess-badge-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.chess-fx-spark {
+  animation: chess-spark-burst 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.chess-fx-banner {
+  animation: chess-banner-enter 1850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chess-fx-board-shake,
+  .chess-fx-mate-shockwave,
+  .chess-fx-mate-glow,
+  .chess-fx-check-flash,
+  .chess-fx-capture-ring,
+  .chess-fx-brilliant-ring,
+  .chess-fx-badge-pop,
+  .chess-fx-spark,
+  .chess-fx-banner {
+    animation: none !important;
+  }
+}

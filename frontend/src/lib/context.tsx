@@ -22,6 +22,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   boardBorder: "clean",
   showCoordinates: true,
   animationSpeed: "normal",
+  soundEnabled: true,
+  soundVolume: 0.7,
   defaultFilters: { speed: "all", color: "all", days: "all" },
   defaultDepth: 18,
   defaultMultiPv: 3,
@@ -77,6 +79,12 @@ function sanitizeSettings(raw: Partial<UserSettings>, fallback: UserSettings): U
       raw.animationSpeed && VALID_ANIMS.has(raw.animationSpeed)
         ? raw.animationSpeed
         : fallback.animationSpeed,
+    soundEnabled:
+      typeof raw.soundEnabled === "boolean" ? raw.soundEnabled : fallback.soundEnabled,
+    soundVolume:
+      typeof raw.soundVolume === "number" && Number.isFinite(raw.soundVolume)
+        ? Math.min(1, Math.max(0, raw.soundVolume))
+        : fallback.soundVolume,
     defaultFilters: {
       speed:
         df?.speed === "bullet" ||

@@ -17,12 +17,15 @@ import {
   Play,
   RotateCcw,
   Settings,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
+import { playChessSound, playMoveAudio } from "@/lib/chessAudio";
 import { useApp } from "@/lib/context";
 import { BADGE_CONFIG, formatClock, formatEvalScore, speedLabel, statusLabel } from "@/lib/format";
 import type { BadgeCounts, GameDetailResponse, MoveClassification, SpecialBadgeType } from "@/lib/types";
-import { ChessBoard, type BoardArrow } from "@/components/chess/ChessBoard";
+import { ChessBoard, type BoardArrow, type GameEndBanner } from "@/components/chess/ChessBoard";
 import { EvalBar } from "@/components/chess/EvalBar";
 import { MoveBadge, SpecialChessBadge, patternToSpecialBadge } from "@/components/chess/MoveBadge";
 import { EvalGraph } from "@/components/charts/EvalGraph";
@@ -58,10 +61,12 @@ export function GameReviewClient({
   initialPly: number | null;
   initialData?: GameDetailResponse | null;
 }) {
-  const { settings, setSettingsOpen } = useApp();
+  const { settings, updateSettings, setSettingsOpen } = useApp();
   const [data, setData] = useState<GameDetailResponse | null>(initialData);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
+  const soundOptsRef = useRef({ enabled: settings.soundEnabled, volume: settings.soundVolume });
+  soundOptsRef.current = { enabled: settings.soundEnabled, volume: settings.soundVolume };
 
   const computedInitialPly =
     initialData &&
@@ -133,6 +138,13 @@ export function GameReviewClient({
   }, []);
 
   const moves = data?.analyzed.moves ?? [];
+  const movesRef = useRef(moves);
+  movesRef.current = moves;
+  const plyRef = useRef(ply);
+  plyRef.current = ply;
+  const metaRef = useRef(data?.meta ?? null);
+  metaRef.current = data?.meta ?? null;
+  const gameEndAudioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeMove = ply >= 0 && ply < moves.length ? moves[ply] : null;
 
   const displayedFen = customFen ?? (activeMove ? activeMove.fenAfter : START_FEN);
@@ -142,14 +154,67 @@ export function GameReviewClient({
       ? [activeMove.from, activeMove.to]
       : null;
 
+  useEffect(() => {
+    return () => {
+      if (gameEndAudioTimerRef.current) clearTimeout(gameEndAudioTimerRef.current);
+    };
+  }, []);
+
   const goToPly = useCallback(
     (nextPly: number) => {
-      const clamped = Math.max(-1, Math.min(moves.length - 1, nextPly));
+      const list = movesRef.current;
+      const clamped = Math.max(-1, Math.min(list.length - 1, nextPly));
+      const changed = clamped !== plyRef.current;
+      plyRef.current = clamped;
       setPly(clamped);
       setCustomFen(null);
       setCustomLastMove(null);
       setRetryState("idle");
       setShowingBestLine(false);
+
+      if (!changed) return;
+      if (gameEndAudioTimerRef.current) {
+        clearTimeout(gameEndAudioTimerRef.current);
+        gameEndAudioTimerRef.current = null;
+      }
+
+      const opts = soundOptsRef.current;
+      if (clamped === -1) {
+        playChessSound("move", opts);
+        return;
+      }
+
+      const mv = list[clamped];
+      if (!mv) return;
+      const isLast = clamped === list.length - 1;
+      const metaInfo = metaRef.current;
+      const isMateEnd = isLast && (metaInfo?.status === "mate" || mv.san.endsWith("#"));
+      if (isMateEnd) {
+        playChessSound("checkmate", opts);
+        return;
+      }
+
+      playMoveAudio(
+        {
+          san: mv.san,
+          isCapture: mv.isCapture,
+          isCheck: mv.isCheck,
+          classification: mv.classification,
+        },
+        opts
+      );
+
+      if (isLast && metaInfo?.result) {
+        const endTone =
+          metaInfo.result === "win"
+            ? "gameWin"
+            : metaInfo.result === "loss"
+              ? "gameLoss"
+              : "gameDraw";
+        gameEndAudioTimerRef.current = setTimeout(() => {
+          playChessSound(endTone, soundOptsRef.current);
+        }, 180);
+      }
     },
     [moves.length]
   );
@@ -291,17 +356,55 @@ export function GameReviewClient({
     return list;
   }, [data, customFen, retryState, ply, moves.length, displayedFen]);
 
-  const handleBoardMove = (from: string, to: string, _san: string, uci: string, fenAfter: string) => {
+  const boardGameEndBanner = useMemo((): GameEndBanner | null => {
+    if (!data || customFen || retryState === "waiting" || ply !== moves.length - 1 || moves.length === 0) {
+      return null;
+    }
+    const { status, result, user_color } = data.meta;
+    if (result === "draw") {
+      return {
+        title: status === "stalemate" ? "Stalemate" : "Draw",
+        subtitle: statusLabel(status),
+        tone: "draw",
+      };
+    }
+    const winnerName =
+      result === "win"
+        ? user_color === "white"
+          ? "White"
+          : "Black"
+        : user_color === "white"
+          ? "Black"
+          : "White";
+    if (status === "mate") {
+      return {
+        title: "Checkmate!",
+        subtitle: `${winnerName} wins`,
+        tone: "mate",
+      };
+    }
+    return {
+      title: result === "win" ? "Victory" : "Defeat",
+      subtitle: `${winnerName} wins · ${statusLabel(status)}`,
+      tone: result === "win" ? "win" : "loss",
+    };
+  }, [data, customFen, retryState, ply, moves.length]);
+
+  const handleBoardMove = (from: string, to: string, san: string, uci: string, fenAfter: string) => {
+    const opts = soundOptsRef.current;
     if (retryState === "waiting" && activeMove?.bestUci) {
       if (uci.slice(0, 4) === activeMove.bestUci.slice(0, 4)) {
+        playChessSound(san.endsWith("#") ? "checkmate" : "correct", opts);
         setRetryState("correct");
         setCustomFen(fenAfter);
         setCustomLastMove([from, to]);
       } else {
+        playChessSound("wrong", opts);
         setRetryState("wrong");
       }
       return;
     }
+    playMoveAudio({ san }, opts);
     setCustomFen(fenAfter);
     setCustomLastMove([from, to]);
   };
@@ -528,6 +631,7 @@ export function GameReviewClient({
                 onMove={handleBoardMove}
                 badge={boardBadge}
                 specialBadges={boardSpecialBadges}
+                gameEndBanner={boardGameEndBanner}
                 flush={settings.boardBorder !== "framed"}
               />
             </div>
@@ -576,6 +680,20 @@ export function GameReviewClient({
                 aria-label="Flip board"
               >
                 <FlipVertical2 className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-7"
+                onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
+                title={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
+                aria-label={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
+              >
+                {settings.soundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 text-muted-foreground" />
+                )}
               </Button>
               <Button
                 variant="outline"
