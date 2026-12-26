@@ -230,7 +230,27 @@ async function main(): Promise<void> {
   console.log("============================================================");
   console.log("");
 
-  // Watch BUILD_ID so running `bun run build` cleanly reloads Next.js without serving stale CSS chunks
+  const reloadChild = (entry: ManagedChild) => {
+    if (!entry.proc || entry.proc.exitCode !== null) return;
+    const targetProc = entry.proc;
+    entry.intentionalRestart = true;
+    try {
+      targetProc.kill("SIGTERM");
+      setTimeout(() => {
+        if (targetProc.exitCode === null) {
+          try {
+            targetProc.kill("SIGKILL");
+          } catch {
+            // already exited
+          }
+        }
+      }, 1500);
+    } catch {
+      entry.intentionalRestart = false;
+    }
+  };
+
+  // Watch BUILD_ID so running `bun run build` cleanly reloads backend & frontend without serving stale code/CSS
   let activeBuildId = readBuildId();
   const buildWatcher = setInterval(() => {
     if (shuttingDown) {
@@ -240,25 +260,9 @@ async function main(): Promise<void> {
     const nextBuildId = readBuildId();
     if (nextBuildId && activeBuildId && nextBuildId !== activeBuildId) {
       activeBuildId = nextBuildId;
-      console.log(`[supervisor] Detected new frontend build (${nextBuildId}); restarting frontend...`);
-      if (frontendEntry.proc && frontendEntry.proc.exitCode === null) {
-        const targetProc = frontendEntry.proc;
-        frontendEntry.intentionalRestart = true;
-        try {
-          targetProc.kill("SIGTERM");
-          setTimeout(() => {
-            if (targetProc.exitCode === null) {
-              try {
-                targetProc.kill("SIGKILL");
-              } catch {
-                // already exited
-              }
-            }
-          }, 1500);
-        } catch {
-          frontendEntry.intentionalRestart = false;
-        }
-      }
+      console.log(`[supervisor] Detected new build (${nextBuildId}); restarting backend & frontend...`);
+      reloadChild(backendEntry);
+      reloadChild(frontendEntry);
     } else if (nextBuildId && !activeBuildId) {
       activeBuildId = nextBuildId;
     }

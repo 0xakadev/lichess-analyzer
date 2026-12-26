@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { ColorFilter, DaysFilter, GlobalFilters, SpeedFilter } from "./types";
 
 const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:4000";
@@ -47,14 +47,35 @@ export async function fetchBackendServer<T>(
     }
   }
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const reqHeaders: Record<string, string> = {
+    "x-internal-ssr": "1",
+  };
+  if (process.env.INTERNAL_API_TOKEN) {
+    reqHeaders["x-internal-token"] = process.env.INTERNAL_API_TOKEN;
+  }
+  try {
+    const incoming = await headers();
+    const xff = incoming.get("x-forwarded-for");
+    const realIp = incoming.get("x-real-ip");
+    if (xff) reqHeaders["x-forwarded-for"] = xff;
+    if (realIp) reqHeaders["x-real-ip"] = realIp;
+  } catch {
+    // headers() unavailable outside request scope
+  }
+
   try {
     const res = await fetch(`${BACKEND_URL}${path}${suffix}`, {
       cache: "no-store",
+      headers: reqHeaders,
       signal: AbortSignal.timeout(4500),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[SSR] Backend ${res.status} on ${path}${suffix}`);
+      return null;
+    }
     return (await res.json()) as T;
-  } catch {
+  } catch (err) {
+    console.error(`[SSR] Backend fetch failed on ${path}${suffix}:`, err);
     return null;
   }
 }

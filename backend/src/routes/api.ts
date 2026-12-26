@@ -38,6 +38,7 @@ import {
   getUserCacheVersion,
   invalidateGameCache,
   invalidateUserCache,
+  JsonResponseCache,
   ResponseCache,
 } from "../services/cache";
 import { cancelSync, getSyncState, startSync, subscribeSync } from "../services/syncService";
@@ -67,7 +68,7 @@ export interface ApiOptions {
 export function createApiRoutes(opts: ApiOptions = {}): Hono {
   const api = new Hono();
   const db = () => opts.pool ?? getPool();
-  const cache = new ResponseCache(60_000, 250);
+  const jsonCache = new JsonResponseCache(60_000, 250);
   const cloudEvalMemCache = new ResponseCache(10 * 60_000, 500);
   const compressMiddleware = compress();
 
@@ -199,59 +200,60 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
   api.get("/users/:username/overview", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getOverview(db(), username, parseFilters(url));
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:overview?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getOverview(db(), username, parseFilters(url))
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/reports", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getTimeControlReports(db(), username, parseFilters(url));
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:reports?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getTimeControlReports(db(), username, parseFilters(url))
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/losses", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getLossesReport(db(), username, parseFilters(url), {
-      reason: url.searchParams.get("reason") || "all",
-      phase: url.searchParams.get("phase") || "all",
-      page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-      pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
-    });
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:losses?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getLossesReport(db(), username, parseFilters(url), {
+        reason: url.searchParams.get("reason") || "all",
+        phase: url.searchParams.get("phase") || "all",
+        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
+        pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
+      })
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/patterns", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getPatternsReport(db(), username, parseFilters(url));
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:patterns?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getPatternsReport(db(), username, parseFilters(url))
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/openings", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
     const filters = parseFilters(url);
     const sideParam = url.searchParams.get("side") || (filters.color === "black" ? "black" : "white");
@@ -263,62 +265,58 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
       if (!validFen) return c.json({ error: "Invalid FEN parameter" }, 400);
       fen = validFen;
     }
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getOpeningsReport(db(), username, filters, color, fen);
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:openings?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getOpeningsReport(db(), username, filters, color, fen)
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/trades", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getTradesReport(db(), username, parseFilters(url), {
-      type: url.searchParams.get("type") || "all",
-      quality: url.searchParams.get("quality") || "all",
-      initiator: url.searchParams.get("initiator") || "all",
-      page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-      pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
-    });
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:trades?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getTradesReport(db(), username, parseFilters(url), {
+        type: url.searchParams.get("type") || "all",
+        quality: url.searchParams.get("quality") || "all",
+        initiator: url.searchParams.get("initiator") || "all",
+        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
+        pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
+      })
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/users/:username/games", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
+    const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${url.pathname}?${url.searchParams.toString()}|v=${getUserCacheVersion(username)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const data = await getGamesList(db(), username, parseFilters(url), {
-      result: url.searchParams.get("result") || "all",
-      status: url.searchParams.get("status") || "all",
-      analyzed: url.searchParams.get("analyzed") || "all",
-      search: url.searchParams.get("search") || "",
-      sort: url.searchParams.get("sort") || "newest",
-      page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-      pageSize: parseInt(url.searchParams.get("pageSize") || "25", 10) || 25,
-    });
-    cache.set(key, data);
-    return c.json(data);
+    const key = `${lower}:games?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const entry = await jsonCache.getOrCompute(key, () =>
+      getGamesList(db(), username, parseFilters(url), {
+        result: url.searchParams.get("result") || "all",
+        status: url.searchParams.get("status") || "all",
+        analyzed: url.searchParams.get("analyzed") || "all",
+        search: url.searchParams.get("search") || "",
+        sort: url.searchParams.get("sort") || "newest",
+        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
+        pageSize: parseInt(url.searchParams.get("pageSize") || "25", 10) || 25,
+      })
+    );
+    return jsonCache.toResponse(c, entry!);
   });
 
   api.get("/games/:id", async (c) => {
     const id = validateGameId(c.req.param("id"));
     if (!id) return c.json({ error: "Invalid game ID" }, 400);
     const key = `game:${id}|v=${getGameCacheVersion(id)}`;
-    const cached = cache.get<unknown>(key);
-    if (cached !== undefined) return c.json(cached);
-    const detail = await getGameDetail(db(), id);
-    if (!detail) return c.json({ error: "Game not found" }, 404);
-    cache.set(key, detail);
-    return c.json(detail);
+    const entry = await jsonCache.getOrCompute(key, () => getGameDetail(db(), id));
+    if (!entry) return c.json({ error: "Game not found" }, 404);
+    return jsonCache.toResponse(c, entry);
   });
 
   api.post("/games/:id/analysis", async (c) => {

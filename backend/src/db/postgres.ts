@@ -16,7 +16,7 @@ let initializedPromise: Promise<pg.Pool> | null = null;
 export function createPool(connectionString = process.env.DATABASE_URL || DEFAULT_DATABASE_URL): pg.Pool {
   return new pg.Pool({
     connectionString,
-    max: 12,
+    max: Number(process.env.PG_POOL_MAX || 20),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });
@@ -124,6 +124,8 @@ export async function initPostgresSchema(db: PgQueryable): Promise<void> {
     );
 
     CREATE INDEX IF NOT EXISTS idx_patterns_user_cat_type ON pattern_events(username_lower, category, pattern_type);
+    CREATE INDEX IF NOT EXISTS idx_patterns_user_cat_type_created ON pattern_events(username_lower, category, pattern_type, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_patterns_user_drills ON pattern_events(username_lower, category, cp_loss DESC) WHERE best_uci != '';
     CREATE INDEX IF NOT EXISTS idx_patterns_user_created ON pattern_events(username_lower, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_patterns_game ON pattern_events(game_id);
 

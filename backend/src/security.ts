@@ -118,10 +118,57 @@ export function createBodyLimitMiddleware(maxBytes = 512 * 1024): MiddlewareHand
   };
 }
 
-function clientIp(c: Context): string {
+function isLoopbackIp(ip: string): boolean {
+  const clean = ip.trim().toLowerCase();
+  return clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1" || clean === "localhost";
+}
+
+function getTrustedProxies(): Set<string> {
+  const raw = process.env.TRUSTED_PROXIES;
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+}
+
+function isTrustedProxy(remoteAddress: string | undefined): boolean {
+  if (remoteAddress === undefined) return true;
+  if (isLoopbackIp(remoteAddress)) return true;
+  return getTrustedProxies().has(remoteAddress);
+}
+
+export function resolveRateLimitIdentity(c: Context): { ipKey: string; exemptRead: boolean } {
+  const remoteAddress = (c.env as { remoteAddress?: string } | undefined)?.remoteAddress;
+  if (!isTrustedProxy(remoteAddress)) {
+    return { ipKey: remoteAddress!, exemptRead: false };
+  }
+
   const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return c.req.header("x-real-ip") || "local";
+  const firstForwarded = forwarded
+    ?.split(",")
+    .map((s) => s.trim())
+    .find(Boolean);
+  const realIp = c.req.header("x-real-ip")?.trim() || undefined;
+  const forwardedIp = firstForwarded || realIp;
+
+  const expectedToken = process.env.INTERNAL_API_TOKEN;
+  const tokenOk = !expectedToken || c.req.header("x-internal-token") === expectedToken;
+  const isInternalSsr =
+    c.req.header("x-internal-ssr") === "1" &&
+    (remoteAddress === undefined || isLoopbackIp(remoteAddress)) &&
+    tokenOk;
+
+  if (isInternalSsr) {
+    if (forwardedIp) {
+      return { ipKey: forwardedIp, exemptRead: false };
+    }
+    return { ipKey: "ssr-loopback", exemptRead: true };
+  }
+
+  return { ipKey: forwardedIp || remoteAddress || "local", exemptRead: false };
 }
 
 export function createRateLimiter(opts: {
@@ -132,8 +179,14 @@ export function createRateLimiter(opts: {
   const hits = new Map<string, { count: number; resetAt: number }>();
 
   return async (c, next) => {
+    const { ipKey, exemptRead } = resolveRateLimitIdentity(c);
+    if (exemptRead && opts.bucket === "read") {
+      await next();
+      return;
+    }
+
     const now = Date.now();
-    const key = `${opts.bucket}:${clientIp(c)}`;
+    const key = `${opts.bucket}:${ipKey}`;
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + opts.windowMs };

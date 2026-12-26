@@ -3,6 +3,12 @@ import { analyzeGame } from "../analyzer/gameAnalyzer";
 import type { LichessGameRaw } from "../analyzer/types";
 import { createPool, initPostgresSchema, type PgPool } from "../db/postgres";
 import { upsertAnalyzedGame } from "../db/queries";
+import {
+  getGameCacheVersion,
+  getVersionMapSizes,
+  invalidateGameCache,
+  JsonResponseCache,
+} from "../services/cache";
 import { createApp } from "./api";
 
 const TEST_DB_URL =
@@ -163,5 +169,89 @@ describe("API Security, Validation & Rate Limiting", () => {
     const state = (await res.json()) as { usernameLower: string; status: string };
     expect(state.usernameLower).toBe("apiuser");
     expect(["idle", "done", "running", "error"]).toContain(state.status);
+  });
+
+  test("ignores spoofed X-Forwarded-For and X-Internal-SSR headers from untrusted remote IP", async () => {
+    const app = createApp({ pool, readRateLimit: 2, writeRateLimit: 2 });
+    const makeReq = (xff: string) =>
+      new Request("http://localhost/api/users/ApiUser/overview", {
+        headers: { "x-forwarded-for": xff, "x-internal-ssr": "1" },
+      });
+    const env = { remoteAddress: "203.0.113.42" };
+    expect((await app.fetch(makeReq("198.51.100.1"), env)).status).toBe(200);
+    expect((await app.fetch(makeReq("198.51.100.2"), env)).status).toBe(200);
+    const blocked = await app.fetch(makeReq("198.51.100.3"), env);
+    expect(blocked.status).toBe(429);
+  });
+
+  test("keys loopback X-Internal-SSR requests per visitor IP and exempts loopback SSR without XFF", async () => {
+    const app = createApp({ pool, readRateLimit: 2, writeRateLimit: 2 });
+    const loopback = { remoteAddress: "127.0.0.1" };
+    const reqFor = (headers: Record<string, string>) =>
+      new Request("http://localhost/api/users/ApiUser/overview", { headers });
+
+    // Visitor A gets its own bucket
+    expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(200);
+    expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(200);
+    expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(429);
+
+    // Visitor B is unaffected
+    expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.2" }), loopback)).status).toBe(200);
+
+    // Direct loopback SSR without XFF does not exhaust the read bucket
+    for (let i = 0; i < 4; i++) {
+      expect((await app.fetch(reqFor({ "x-internal-ssr": "1" }), loopback)).status).toBe(200);
+    }
+    // Non-SSR loopback client still gets its own full bucket
+    expect((await app.fetch(reqFor({}), loopback)).status).toBe(200);
+  });
+
+  test("emits ETag, serves 304 on If-None-Match, and serves pre-gzipped cached JSON", async () => {
+    const app = createApp({ pool, disableRateLimit: true });
+    const first = await app.request("/api/users/ApiUser/overview", {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toMatch(/^W\/"/);
+    expect(first.headers.get("vary")).toContain("Accept-Encoding");
+    expect(first.headers.get("content-encoding")).toBe("gzip");
+    const rawBuf = new Uint8Array(await first.arrayBuffer());
+    const decoded = new TextDecoder().decode(Bun.gunzipSync(rawBuf));
+    const json = JSON.parse(decoded) as { username: string };
+    expect(json.username.toLowerCase()).toBe("apiuser");
+
+    const notModified = await app.request("/api/users/ApiUser/overview", {
+      headers: { "If-None-Match": etag! },
+    });
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get("etag")).toBe(etag);
+    expect(await notModified.text()).toBe("");
+  });
+
+  test("JsonResponseCache coalesces concurrent cold misses and bounds gameVersions map", async () => {
+    const cache = new JsonResponseCache(60_000, 10);
+    let calls = 0;
+    const loader = async () => {
+      calls++;
+      await Bun.sleep(20);
+      return { ok: true, payload: "x".repeat(2048) };
+    };
+    const [a, b, c] = await Promise.all([
+      cache.getOrCompute("same-key", loader),
+      cache.getOrCompute("same-key", loader),
+      cache.getOrCompute("same-key", loader),
+    ]);
+    expect(calls).toBe(1);
+    expect(a?.etag).toBe(b?.etag);
+    expect(b?.etag).toBe(c?.etag);
+    expect(a?.gzip).not.toBeNull();
+
+    const beforeVer = getGameCacheVersion("evictTest0");
+    for (let i = 0; i < 2100; i++) {
+      invalidateGameCache(`evictTest${i}`);
+    }
+    expect(getVersionMapSizes().games).toBeLessThanOrEqual(2048);
+    expect(getGameCacheVersion("evictTest0")).toBeGreaterThanOrEqual(beforeVer);
   });
 });

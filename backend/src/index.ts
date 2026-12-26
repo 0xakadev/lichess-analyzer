@@ -27,5 +27,6 @@ console.log(`[backend] Lichess Analyzer API (PostgreSQL, engine v${ANALYSIS_ENGI
 export default {
   port,
   idleTimeout: 255,
-  fetch: app.fetch,
+  fetch: (req: Request, server?: { requestIP?: (req: Request) => { address: string } | null }) =>
+    app.fetch(req, { remoteAddress: server?.requestIP?.(req)?.address }),
 };
