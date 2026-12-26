@@ -9,6 +9,7 @@ export type MoveClassification =
   | "best"
   | "excellent"
   | "good"
+  | "forced"
   | "interesting"
   | "inaccuracy"
   | "mistake"
@@ -21,7 +22,13 @@ export type SpecialBadgeType =
   | "fork"
   | "winner"
   | "checkmate_dark"
-  | "checkmate_light";
+  | "checkmate_light"
+  | "draw_dark"
+  | "draw_light"
+  | "resign_dark"
+  | "resign_light"
+  | "timeout_dark"
+  | "timeout_light";
 
 export interface GlobalFilters {
   speed: SpeedFilter;
@@ -71,6 +78,7 @@ export interface BadgeCounts {
   best: number;
   excellent: number;
   good: number;
+  forced?: number;
   interesting: number;
   inaccuracy: number;
   mistake: number;
@@ -110,6 +118,10 @@ export interface GameSummaryItem {
   misses: number;
   brilliants: number;
   greats: number;
+  books?: number;
+  bests?: number;
+  excellents?: number;
+  goods?: number;
   loss_reason: string | null;
   loss_phase?: string | null;
   turning_point_ply: number | null;
@@ -162,6 +174,10 @@ export interface OverviewResponse {
     misses: number;
     brilliants: number;
     greats: number;
+    books?: number;
+    bests?: number;
+    excellents?: number;
+    goods?: number;
     timeTroubleBlunders: number;
   };
   bySpeed: {

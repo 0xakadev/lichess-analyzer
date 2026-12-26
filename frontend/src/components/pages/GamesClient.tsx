@@ -276,6 +276,16 @@ export function GamesClient({
                             {g.greats}
                           </span>
                         )}
+                        {(g.books ?? 0) > 0 && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold"
+                            style={{ color: BADGE_CONFIG.book.color }}
+                            title={`${g.books} Book`}
+                          >
+                            <MoveBadge classification="book" size="xs" showLabel={false} />
+                            {g.books}
+                          </span>
+                        )}
                         {g.inaccuracies > 0 && (
                           <span
                             className="inline-flex items-center gap-0.5 text-[11px] font-semibold"

@@ -10,6 +10,7 @@ export type MoveClassification =
   | "best"
   | "excellent"
   | "good"
+  | "forced"
   | "interesting"
   | "inaccuracy"
   | "mistake"
@@ -258,6 +259,7 @@ export interface BadgeCounts {
   best: number;
   excellent: number;
   good: number;
+  forced: number;
   interesting: number;
   inaccuracy: number;
   mistake: number;
@@ -332,6 +334,10 @@ export interface GameRow {
   misses: number;
   brilliants: number;
   greats: number;
+  books: number;
+  bests: number;
+  excellents: number;
+  goods: number;
   loss_reason: LossReason | null;
   loss_phase: Phase | null;
   turning_point_ply: number | null;

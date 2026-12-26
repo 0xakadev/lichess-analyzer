@@ -86,6 +86,7 @@ export function normalizeUci(chess: Chess, uci: string | null | undefined): stri
 export interface ClassifyMoveInput {
   ply: number;
   openingPly: number;
+  inOpeningBook?: boolean;
   winPctBefore: number;
   winPctAfter: number;
   winPctLoss: number;
@@ -107,10 +108,17 @@ export interface ClassifyMoveInput {
   lichessJudgment: string | null;
 }
 
+/**
+ * Classifies a move using Chess.com's official Expected Points model
+ * (support.chess.com/en/articles/8572705):
+ *   Best: 0.00 | Excellent: 0.00..0.02 | Good: 0.02..0.05
+ *   Inaccuracy: 0.05..0.10 | Mistake: 0.10..0.20 | Blunder: >0.20
+ */
 export function classifyMove(input: ClassifyMoveInput): MoveClassification {
   const {
     ply,
     openingPly,
+    inOpeningBook = false,
     winPctBefore,
     winPctAfter,
     winPctLoss,
@@ -138,18 +146,17 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     return "best";
   }
 
-  // 2) Single legal evasion out of check
+  // 2) Forced move (strictly one legal move)
   if (isForcedMove) {
-    return "best";
+    return "forced";
   }
 
-  // 3) Book theory move
+  // 3) Book theory move (curated ECO opening book or Lichess opening.ply)
   if (
-    ply < openingPly &&
-    winPctLoss <= 4.5 &&
-    cpAfterForMover >= -80 &&
-    lichessJudgment !== "Blunder" &&
-    lichessJudgment !== "Mistake"
+    (inOpeningBook || ply < openingPly) &&
+    winPctLoss <= 5.5 &&
+    cpAfterForMover >= -110 &&
+    !(multiPvWinPctGap !== null && multiPvWinPctGap >= 14)
   ) {
     return "book";
   }
@@ -201,23 +208,18 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     mateBeforeForMover <= 6 &&
     (mateAfterForMover === null || mateAfterForMover <= 0);
 
-  // 7) Overwhelmingly won position dampening (+9.0 -> +4.5 stays winning, not blunder/mistake)
-  if (!droppedForcedMate && winPctAfter >= 86) {
-    if (isBestMatch || (winPctLoss <= 0.6 && cpLoss <= 15)) return "best";
-    if (winPctLoss <= 2.2) return "excellent";
-    if (winPctLoss <= 6.0) return "good";
-    return "inaccuracy";
-  }
-
-  // 8) Already hopelessly lost position dampening (-6.5 -> -9.5 avoids blunder spam)
-  if (winPctBefore <= 9 && cpBeforeForMover <= -500) {
-    if (isBestMatch || winPctLoss <= 0.8) return "best";
-    if (winPctLoss <= 2.5) return "excellent";
+  // 7) Overwhelmingly won (+9.0 -> +4.5 stays winning) & hopelessly lost (-6.5 -> -9.5) dampening
+  if (
+    (!droppedForcedMate && winPctAfter >= 86) ||
+    (winPctBefore <= 9 && cpBeforeForMover <= -500)
+  ) {
+    if (isBestMatch || (winPctLoss <= 0.15 && cpLoss <= 5)) return "best";
+    if (winPctLoss <= 2.0) return "excellent";
     if (winPctLoss <= 5.0) return "good";
     return "inaccuracy";
   }
 
-  // 9) Interesting / Tricky (!?): sharp, double-edged practical move
+  // 8) Interesting / Tricky (!?): sharp sacrifice-style practical move inside Good band
   if (
     isInterestingCandidate &&
     !isBestMatch &&
@@ -231,7 +233,7 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     return "interesting";
   }
 
-  // 10) Miss (×): missed forced mate or missed tactical punishment
+  // 9) Miss (×): missed forced mate or missed tactical punishment
   if (
     !isBestMatch &&
     ((droppedForcedMate && winPctAfter >= 40 && (winPctLoss >= 8 || cpAfterForMover < 450)) ||
@@ -249,9 +251,9 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     return "miss";
   }
 
-  // 11) Blunder (??)
+  // 10) Exact Chess.com Expected Points Error & Standard Bands
   if (
-    winPctLoss >= 20 ||
+    winPctLoss > 20.0 ||
     (mateBeforeForMover === null &&
       mateAfterForMover !== null &&
       mateAfterForMover < 0 &&
@@ -263,21 +265,15 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     return "blunder";
   }
 
-  // 12) Mistake (?)
-  if (winPctLoss >= 10 || (lichessJudgment === "Blunder" && winPctLoss >= 8.5)) {
+  if (winPctLoss > 10.0) {
     return "mistake";
   }
 
-  // 13) Inaccuracy (?!)
-  if (
-    winPctLoss >= 5 ||
-    ((lichessJudgment === "Mistake" || lichessJudgment === "Inaccuracy") && winPctLoss >= 3.5)
-  ) {
+  if (winPctLoss > 5.0) {
     return "inaccuracy";
   }
 
-  // 14) Best / Excellent / Good
-  if (isBestMatch || (winPctLoss <= 0.6 && cpLoss <= 12)) {
+  if (isBestMatch || (winPctLoss <= 0.15 && cpLoss <= 5)) {
     return "best";
   }
 

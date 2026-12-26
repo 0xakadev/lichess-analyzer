@@ -255,6 +255,8 @@ describe("StockfishClient", () => {
     });
 
     expect(goCalls).toBe(1);
+    expect(worker.commands).toContain("setoption name Contempt value 0");
+    expect(worker.commands).toContain("setoption name Analysis Contempt value Off");
     expect(worker.commands).toContain("setoption name MultiPV value 3");
     expect(res1.done).toBe(true);
     expect(res1.lines).toHaveLength(3);

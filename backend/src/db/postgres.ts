@@ -77,6 +77,10 @@ export async function initPostgresSchema(db: PgQueryable): Promise<void> {
       misses INTEGER NOT NULL DEFAULT 0,
       brilliants INTEGER NOT NULL DEFAULT 0,
       greats INTEGER NOT NULL DEFAULT 0,
+      books INTEGER NOT NULL DEFAULT 0,
+      bests INTEGER NOT NULL DEFAULT 0,
+      excellents INTEGER NOT NULL DEFAULT 0,
+      goods INTEGER NOT NULL DEFAULT 0,
       loss_reason TEXT,
       loss_phase TEXT,
       turning_point_ply INTEGER,
@@ -89,6 +93,11 @@ export async function initPostgresSchema(db: PgQueryable): Promise<void> {
       raw_json JSONB NOT NULL,
       analyzed_json JSONB NOT NULL
     );
+
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS books INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS bests INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS excellents INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS goods INTEGER NOT NULL DEFAULT 0;
 
     CREATE INDEX IF NOT EXISTS idx_games_user_created ON games(username_lower, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_games_user_speed_created ON games(username_lower, speed, created_at DESC);

@@ -40,12 +40,13 @@ const BADGE_ORDER: MoveClassification[] = [
   "best",
   "excellent",
   "good",
-  "interesting",
   "book",
+  "forced",
   "inaccuracy",
   "mistake",
   "miss",
   "blunder",
+  "interesting",
 ];
 
 export function GameReviewClient({
@@ -245,7 +246,14 @@ export function GameReviewClient({
     try {
       const c = new Chess(displayedFen);
       const isMate = data.meta.status === "mate" || c.isCheckmate();
-      if (data.meta.result !== "draw") {
+      const isTimeout = data.meta.status === "outoftime" || data.meta.status === "timeout";
+      const isResign = data.meta.status === "resign";
+      if (data.meta.result === "draw") {
+        const whiteKing = c.findPiece({ type: "k", color: "w" })[0];
+        const blackKing = c.findPiece({ type: "k", color: "b" })[0];
+        if (whiteKing) list.push({ square: whiteKing, type: "draw_light" });
+        if (blackKing) list.push({ square: blackKing, type: "draw_dark" });
+      } else {
         const winnerColor: "white" | "black" =
           data.meta.result === "win"
             ? data.meta.user_color
@@ -258,11 +266,23 @@ export function GameReviewClient({
         if (winnerKings[0]) {
           list.push({ square: winnerKings[0], type: "winner" });
         }
-        if (isMate && loserKings[0]) {
-          list.push({
-            square: loserKings[0],
-            type: loserColor === "white" ? "checkmate_light" : "checkmate_dark",
-          });
+        if (loserKings[0]) {
+          if (isMate) {
+            list.push({
+              square: loserKings[0],
+              type: loserColor === "white" ? "checkmate_light" : "checkmate_dark",
+            });
+          } else if (isTimeout) {
+            list.push({
+              square: loserKings[0],
+              type: loserColor === "white" ? "timeout_light" : "timeout_dark",
+            });
+          } else if (isResign) {
+            list.push({
+              square: loserKings[0],
+              type: loserColor === "white" ? "resign_light" : "resign_dark",
+            });
+          }
         }
       }
     } catch {
@@ -342,7 +362,7 @@ export function GameReviewClient({
           setStockfishProgress({ current: cur, total });
         }
       });
-      if (!stockfishCancelledRef.current && evals.length > 0) {
+      if (!stockfishCancelledRef.current && evals.length === sans.length && evals.length > 0) {
         const updated = await apiPost<GameDetailResponse>(`/api/games/${encodeURIComponent(gameId)}/analysis`, {
           analysis: evals,
         });
@@ -752,9 +772,20 @@ export function GameReviewClient({
                       <div className="text-[10px] text-brand">Est {analyzed.whiteEstimatedRating}</div>
                     )}
                   </div>
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
-                    Accuracy
-                    <div className="text-[9px] font-normal mt-0.5">{analyzed.analysisSource}</div>
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold space-y-1">
+                    <div>Accuracy</div>
+                    <div className="text-[9px] font-normal">{analyzed.analysisSource}</div>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => void handleRunStockfish()}
+                      disabled={stockfishProgress !== null}
+                      className="h-5 px-1.5 text-[9px] normal-case tracking-normal"
+                      title="Re-analyze this game with Contempt=0 MultiPV-2 Stockfish WASM"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      Re-analyze
+                    </Button>
                   </div>
                   <div className="panel-elevated p-2.5">
                     <div className="text-[10px] text-muted-foreground truncate">{blackName}</div>
@@ -797,6 +828,9 @@ export function GameReviewClient({
                       const cfg = BADGE_CONFIG[cls];
                       const wCount = (analyzed.whiteBadges as Partial<BadgeCounts>)?.[cls] ?? 0;
                       const bCount = (analyzed.blackBadges as Partial<BadgeCounts>)?.[cls] ?? 0;
+                      if ((cls === "forced" || cls === "interesting") && wCount === 0 && bCount === 0) {
+                        return null;
+                      }
                       return (
                         <div key={cls} className="grid grid-cols-[40px_1fr_40px] items-center px-2 py-1 rounded hover:bg-muted/50">
                           <span

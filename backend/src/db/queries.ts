@@ -1,5 +1,6 @@
 import { analyzeGame } from "../analyzer/gameAnalyzer";
 import type { GameAnalysisResult, GameRow, LichessGameRaw } from "../analyzer/types";
+import { analyzeBatchParallel } from "../services/analysisPool";
 import type { PgPool, PgQueryable } from "./postgres";
 
 export interface UserRow {
@@ -182,6 +183,10 @@ const GAME_COLUMNS = [
   "misses",
   "brilliants",
   "greats",
+  "books",
+  "bests",
+  "excellents",
+  "goods",
   "loss_reason",
   "loss_phase",
   "turning_point_ply",
@@ -195,7 +200,10 @@ const GAME_COLUMNS = [
   "analyzed_json",
 ];
 
-const GAME_JSON_COLS = new Set<number>([44, 45]);
+const GAME_JSON_COLS = new Set<number>([
+  GAME_COLUMNS.indexOf("raw_json"),
+  GAME_COLUMNS.indexOf("analyzed_json"),
+]);
 
 const GAME_UPSERT_SUFFIX = `
   ON CONFLICT(id) DO UPDATE SET
@@ -232,6 +240,10 @@ const GAME_UPSERT_SUFFIX = `
     misses = EXCLUDED.misses,
     brilliants = EXCLUDED.brilliants,
     greats = EXCLUDED.greats,
+    books = EXCLUDED.books,
+    bests = EXCLUDED.bests,
+    excellents = EXCLUDED.excellents,
+    goods = EXCLUDED.goods,
     loss_reason = EXCLUDED.loss_reason,
     loss_phase = EXCLUDED.loss_phase,
     turning_point_ply = EXCLUDED.turning_point_ply,
@@ -302,6 +314,10 @@ export async function upsertAnalyzedGamesBatch(
       g.misses,
       g.brilliants,
       g.greats,
+      g.books,
+      g.bests,
+      g.excellents,
+      g.goods,
       g.loss_reason,
       g.loss_phase,
       g.turning_point_ply,
@@ -586,22 +602,34 @@ export async function reanalyzeStoredGames(
 
     if (rows.length === 0) break;
 
-    const results: GameAnalysisResult[] = [];
+    const items: Array<{ raw: LichessGameRaw; username: string; source?: "lichess" | "stockfish"; hasAnalysis: number }> = [];
     for (const row of rows) {
       try {
         const raw = (
           typeof row.raw_json === "string" ? JSON.parse(row.raw_json) : row.raw_json
         ) as LichessGameRaw;
-        const source = row.has_analysis === 2 ? "stockfish" : undefined;
-        const res = analyzeGame(raw, row.username_lower, source);
-        if (res) {
-          if (row.has_analysis === 2) {
-            res.game.has_analysis = 2;
-          }
-          results.push(res);
-        }
+        items.push({
+          raw,
+          username: row.username_lower,
+          source: row.has_analysis === 2 ? "stockfish" : undefined,
+          hasAnalysis: row.has_analysis,
+        });
       } catch {
         // Skip malformed rows cleanly
+      }
+    }
+
+    const analyzedBatch = await analyzeBatchParallel(
+      items.map((it) => ({ raw: it.raw, username: it.username, source: it.source }))
+    );
+    const results: GameAnalysisResult[] = [];
+    for (let i = 0; i < analyzedBatch.length; i++) {
+      const res = analyzedBatch[i]?.result;
+      if (res) {
+        if (items[i]?.hasAnalysis === 2) {
+          res.game.has_analysis = 2;
+        }
+        results.push(res);
       }
     }
 

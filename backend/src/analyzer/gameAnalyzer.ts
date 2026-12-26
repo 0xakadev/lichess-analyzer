@@ -12,7 +12,9 @@ import {
   normalizeFen4,
   normalizeUci,
   winPctForColor,
+  winPctFromCpWhite,
 } from "./evalMath";
+import { isOpeningBookFen } from "./openingBook";
 import { detectPatternsForMove } from "./patternDetector";
 import { analyzeTradesForGame, type SimpleMoveForTrade } from "./tradeAnalyzer";
 import type {
@@ -32,7 +34,7 @@ import type {
 } from "./types";
 import { PIECE_NAMES, PIECE_VALUES } from "./types";
 
-export const ANALYSIS_ENGINE_VERSION = 4;
+export const ANALYSIS_ENGINE_VERSION = 5;
 
 function emptyBadges(): BadgeCounts {
   return {
@@ -42,12 +44,24 @@ function emptyBadges(): BadgeCounts {
     best: 0,
     excellent: 0,
     good: 0,
+    forced: 0,
     interesting: 0,
     inaccuracy: 0,
     mistake: 0,
     miss: 0,
     blunder: 0,
   };
+}
+
+/**
+ * Computes Stockfish 10's hardcoded ~20 cp side-to-move tempo offset,
+ * tapering smoothly to 0 in already-decided positions (|cp| >= 700).
+ */
+function stockfishTempoCp(cp: number): number {
+  const abs = Math.abs(cp);
+  if (abs <= 300) return 20;
+  if (abs >= 700) return 0;
+  return Math.round(20 * (1 - (abs - 300) / 400));
 }
 
 function resolveBestMove(
@@ -371,6 +385,8 @@ function buildCoachNote(
       return `Excellent move. Nearly identical to the engine's best line (${evalStr}).`;
     case "good":
       return `Good move. Keeps the position solid (${evalStr}).`;
+    case "forced":
+      return `Forced move. ${mv.san} was the only legal move (${evalStr}).`;
     case "interesting":
       return `Interesting move (!?). ${mv.san} creates practical tactical complications (${evalStr}).`;
     case "inaccuracy":
@@ -512,6 +528,7 @@ export function analyzeGame(
   let prevPlyWinPctLoss = 0;
   let prevPlyToSquare: string | null = null;
   let prevPlyInCheck = false;
+  let stillInBook = true;
 
   // Incremental O(1) material tracking (initialized once before the loop)
   const initialMat = computeMaterial(chess);
@@ -529,9 +546,9 @@ export function analyzeGame(
     const matBeforeWhite = runningMatWhite;
     const matBeforeBlack = runningMatBlack;
 
-    // Only inspect legal evasion count when in check (very small branching factor)
+    // Check legal move count when in check or in sparse endgames so Forced moves are detected accurately
     let legalBeforeCount = 0;
-    if (hasAnalysis && prevPlyInCheck) {
+    if (hasAnalysis && (prevPlyInCheck || matBeforeWhite <= 5 || matBeforeBlack <= 5)) {
       legalBeforeCount = chess.moves().length;
     }
 
@@ -639,19 +656,31 @@ export function analyzeGame(
     const lichessJudgment = analysisArr[i]?.judgment?.name ?? null;
 
     if (hasAnalysis && evalBeforeEntry && evalAfterEntry && evalBeforeCp !== null && evalAfterCp !== null) {
-      winPctBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor) * 10) / 10;
-      winPctAfter = Math.round(winPctForColor(evalAfterEntry, moveColor) * 10) / 10;
-      winPctLoss = Math.max(0, Math.round((winPctBefore - winPctAfter) * 10) / 10);
       const cpBeforeMover = cpForColor(evalBeforeCp, moveColor);
       const cpAfterMover = cpForColor(evalAfterCp, moveColor);
-      cpLoss = Math.max(0, Math.round(cpBeforeMover - cpAfterMover));
 
       const mateBeforeMover = mateBefore === null ? null : moveColor === "white" ? mateBefore : -mateBefore;
       const mateAfterMover = mateAfter === null ? null : moveColor === "white" ? mateAfter : -mateAfter;
 
-      const isForcedMove = prevPlyInCheck && legalBeforeCount === 1;
+      // Neutralize Stockfish 10's hardcoded side-to-move tempo bonus (~20 cp) when scoring win% deltas
+      if (analysisSource === "stockfish" && mateBeforeMover === null && mateAfterMover === null) {
+        const adjBefore = cpBeforeMover - stockfishTempoCp(cpBeforeMover);
+        const adjAfter = cpAfterMover + stockfishTempoCp(cpAfterMover);
+        winPctBefore = Math.round(winPctFromCpWhite(adjBefore) * 10) / 10;
+        winPctAfter = Math.round(winPctFromCpWhite(adjAfter) * 10) / 10;
+      } else {
+        winPctBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor) * 10) / 10;
+        winPctAfter = Math.round(winPctForColor(evalAfterEntry, moveColor) * 10) / 10;
+      }
+      winPctLoss = Math.max(0, Math.round((winPctBefore - winPctAfter) * 10) / 10);
+      cpLoss =
+        analysisSource === "stockfish" && mateBeforeMover === null && mateAfterMover === null
+          ? Math.max(0, Math.round(cpBeforeMover - stockfishTempoCp(cpBeforeMover) - (cpAfterMover + stockfishTempoCp(cpAfterMover))))
+          : Math.max(0, Math.round(cpBeforeMover - cpAfterMover));
 
-      // Horizon-noise clamping: never penalize #1 engine choice, forced single evasion, or faster/equal forced mate
+      const isForcedMove = legalBeforeCount === 1;
+
+      // Horizon-noise clamping: never penalize #1 engine choice, forced single move, or faster/equal forced mate
       if (
         isBestMatch ||
         isForcedMove ||
@@ -675,25 +704,32 @@ export function analyzeGame(
           Math.round(
             winPctForColor({ eval: curEntry.secondEval, mate: curEntry.secondMate }, moveColor) * 10
           ) / 10;
-        multiPvWinPctGap = Math.max(0, Math.round((winPctBefore - secondWinPct) * 10) / 10);
+        const rawBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor) * 10) / 10;
+        multiPvWinPctGap = Math.max(0, Math.round((rawBefore - secondWinPct) * 10) / 10);
       }
+
+      // Opening book check: curated ECO theory FENs + Lichess opening.ply
+      const matchesBook = i < 16 && (i < openingPly || isOpeningBookFen(normalizeFen4(fenAfter)));
+      const inOpeningBook = stillInBook && matchesBook;
 
       // 2-ply SEE sacrifice detection for strict Brilliant (!!) classification
       const prevMatForMover =
         moveColor === "white" ? matBeforeWhite - matBeforeBlack : matBeforeBlack - matBeforeWhite;
       const canBeSacrifice =
         i >= 6 &&
+        !inOpeningBook &&
         lichessJudgment === null &&
         (isBestMatch || (winPctLoss <= 1.2 && cpLoss <= 20)) &&
         prevMatForMover >= -3 &&
         (mateBeforeMover === null || mateBeforeMover <= 0) &&
-        (cpBeforeMover <= 420) &&
+        cpBeforeMover <= 420 &&
         (cpAfterMover >= 35 ||
           (mateAfterMover !== null && mateAfterMover > 0) ||
           (cpBeforeMover <= -70 && cpAfterMover >= -20));
 
       const canBeInterestingSac =
         !canBeSacrifice &&
+        !inOpeningBook &&
         !isBestMatch &&
         i >= Math.max(8, openingPly) &&
         winPctLoss > 2.0 &&
@@ -707,17 +743,14 @@ export function analyzeGame(
           ? detectSacrificeInfo(fenBefore, chess, mv, moveColor, prevMatForMover)
           : NO_SACRIFICE;
 
+      // Only genuine sacrifice tries steal from Good (✓) into Interesting (!?)
       const isInterestingCandidate =
         !isBestMatch &&
         i >= Math.max(8, openingPly) &&
         winPctLoss > 2.0 &&
         winPctLoss < 5.0 &&
         cpAfterMover >= -65 &&
-        (sacInfo.isSacrifice ||
-          isCheckNow ||
-          (mv.captured !== undefined &&
-            (PIECE_VALUES[mv.captured] ?? 0) >= 3 &&
-            Math.abs(cpBeforeMover) <= 260));
+        sacInfo.isSacrifice;
 
       const prevEvalMover2 =
         i >= 2 && analysisArr[i - 2] ? cpForColor(evalToCp(analysisArr[i - 2]), moveColor) : 0;
@@ -778,6 +811,7 @@ export function analyzeGame(
       classification = classifyMove({
         ply: i,
         openingPly,
+        inOpeningBook,
         winPctBefore,
         winPctAfter,
         winPctLoss,
@@ -802,13 +836,20 @@ export function analyzeGame(
       if (classification === "book") {
         accuracy = 100;
         cpLoss = 0;
-      } else if (classification === "brilliant") {
-        coachExtrasByPly.set(i, { sacrificedPiece: sacInfo.sacrificedPiece });
-      } else if (classification === "great") {
-        coachExtrasByPly.set(i, {
-          isOnlyMove: isOnlyGoodMove,
-          isMateDiscovery: isNewMateDiscovery,
-        });
+      } else {
+        stillInBook = false;
+        if (classification === "forced") {
+          accuracy = 100;
+          cpLoss = 0;
+          winPctLoss = 0;
+        } else if (classification === "brilliant") {
+          coachExtrasByPly.set(i, { sacrificedPiece: sacInfo.sacrificedPiece });
+        } else if (classification === "great") {
+          coachExtrasByPly.set(i, {
+            isOnlyMove: isOnlyGoodMove,
+            isMateDiscovery: isNewMateDiscovery,
+          });
+        }
       }
 
       if (moveColor === "white") {
@@ -953,6 +994,7 @@ export function analyzeGame(
         mv.classification === "best" ||
         mv.classification === "excellent" ||
         mv.classification === "good" ||
+        mv.classification === "forced" ||
         mv.classification === "interesting" ||
         mv.classification === "great" ||
         mv.classification === "brilliant"
@@ -1232,6 +1274,10 @@ export function analyzeGame(
     misses: hasAnalysis ? userBadges.miss : 0,
     brilliants: hasAnalysis ? userBadges.brilliant : 0,
     greats: hasAnalysis ? userBadges.great : 0,
+    books: hasAnalysis ? userBadges.book : 0,
+    bests: hasAnalysis ? userBadges.best : 0,
+    excellents: hasAnalysis ? userBadges.excellent : 0,
+    goods: hasAnalysis ? userBadges.good : 0,
     loss_reason: lossReason,
     loss_phase: lossPhase,
     turning_point_ply: turningPointPly,

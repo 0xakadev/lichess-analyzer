@@ -99,6 +99,8 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
   test("MoveBadge, EvalBar, and BarBreakdown render accurate chess metrics", () => {
     const html = renderToStaticMarkup(
       <div>
+        <MoveBadge classification="book" size="sm" />
+        <MoveBadge classification="forced" size="sm" />
         <MoveBadge classification="great" size="md" />
         <MoveBadge classification="interesting" size="sm" />
         <MoveBadge classification="blunder" size="sm" />
@@ -112,6 +114,10 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
         <BarBreakdown wins={6} draws={1} losses={3} showLegend />
       </div>
     );
+    expect(html).toContain("Book");
+    expect(html).toContain("/badges/book.svg");
+    expect(html).toContain("Forced");
+    expect(html).toContain("/badges/forced.svg");
     expect(html).toContain("Great");
     expect(html).toContain("Interesting");
     expect(html).toContain("!?");

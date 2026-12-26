@@ -272,6 +272,10 @@ export async function getOverview(db: PgQueryable, username: string, filters: Fi
       misses: number;
       brilliants: number;
       greats: number;
+      books: number;
+      bests: number;
+      excellents: number;
+      goods: number;
       timeTroubleBlunders: number;
       timeLossCount: number;
     }>(
@@ -294,6 +298,10 @@ export async function getOverview(db: PgQueryable, username: string, filters: Fi
          COALESCE(SUM(misses), 0)::int AS misses,
          COALESCE(SUM(brilliants), 0)::int AS brilliants,
          COALESCE(SUM(greats), 0)::int AS greats,
+         COALESCE(SUM(books), 0)::int AS books,
+         COALESCE(SUM(bests), 0)::int AS bests,
+         COALESCE(SUM(excellents), 0)::int AS excellents,
+         COALESCE(SUM(goods), 0)::int AS goods,
          COALESCE(SUM(time_trouble_blunders), 0)::int AS "timeTroubleBlunders",
          COALESCE(SUM(CASE WHEN result = 'loss' AND (status = 'outoftime' OR status = 'timeout') THEN 1 ELSE 0 END), 0)::int AS "timeLossCount"
        FROM games
@@ -306,7 +314,7 @@ export async function getOverview(db: PgQueryable, username: string, filters: Fi
       `SELECT id, speed, rated, created_at, status, user_color, result, user_rating, user_rating_diff,
               opponent_name, opponent_rating, opening_eco, opening_name, ply_count, has_analysis,
               user_accuracy, opponent_accuracy, user_acpl, estimated_rating, blunders, mistakes, inaccuracies,
-              misses, brilliants, greats, loss_reason, turning_point_ply
+              misses, brilliants, greats, books, bests, excellents, goods, loss_reason, turning_point_ply
        FROM games WHERE ${where}
        ORDER BY created_at DESC LIMIT 10`,
       params
@@ -466,6 +474,10 @@ export async function getOverview(db: PgQueryable, username: string, filters: Fi
       misses: Number(summaryRow?.misses ?? 0),
       brilliants: Number(summaryRow?.brilliants ?? 0),
       greats: Number(summaryRow?.greats ?? 0),
+      books: Number(summaryRow?.books ?? 0),
+      bests: Number(summaryRow?.bests ?? 0),
+      excellents: Number(summaryRow?.excellents ?? 0),
+      goods: Number(summaryRow?.goods ?? 0),
       timeTroubleBlunders: Number(summaryRow?.timeTroubleBlunders ?? 0),
     },
     bySpeed: bySpeedRows.map((s) => ({
@@ -1769,6 +1781,7 @@ export async function getGamesList(
               has_analysis, user_accuracy, opponent_accuracy, user_acpl,
               opening_accuracy, middlegame_accuracy, endgame_accuracy,
               estimated_rating, inaccuracies, mistakes, blunders, misses, brilliants, greats,
+              books, bests, excellents, goods,
               loss_reason, loss_phase, turning_point_ply, max_advantage_cp, time_trouble_blunders
        FROM games
        WHERE ${where} ${extraSql}

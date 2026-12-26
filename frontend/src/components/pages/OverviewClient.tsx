@@ -424,6 +424,31 @@ export function OverviewClient({
                       [
                         { cls: "brilliant", short: "Bril", count: s.brilliants },
                         { cls: "great", short: "Great", count: s.greats },
+                        { cls: "best", short: "Best", count: s.bests ?? 0 },
+                        { cls: "excellent", short: "Excel", count: s.excellents ?? 0 },
+                        { cls: "good", short: "Good", count: s.goods ?? 0 },
+                        { cls: "book", short: "Book", count: s.books ?? 0 },
+                      ] as { cls: MoveClassification; short: string; count: number }[]
+                    ).map((item) => (
+                      <div
+                        key={item.cls}
+                        className="bg-muted/60 rounded-md py-1 px-0.5 flex flex-col items-center gap-0.5"
+                        title={BADGE_CONFIG[item.cls].label}
+                      >
+                        <MoveBadge classification={item.cls} size="xs" showLabel={false} />
+                        <div
+                          className="font-bold tabular-nums leading-tight"
+                          style={{ color: BADGE_CONFIG[item.cls].color }}
+                        >
+                          {item.count}
+                        </div>
+                        <div className="text-[9px] text-muted-foreground leading-none">{item.short}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 text-center text-[11px] mt-1">
+                    {(
+                      [
                         { cls: "inaccuracy", short: "Inacc", count: s.inaccuracies },
                         { cls: "mistake", short: "Mist", count: s.mistakes },
                         { cls: "miss", short: "Miss", count: s.misses },

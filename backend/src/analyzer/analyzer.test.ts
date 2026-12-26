@@ -5,6 +5,7 @@ import { classifyMove, computeOverallAccuracy, evalToCp, getPieceAtFenSquare, mo
 import { detectPatternsForMove } from "./patternDetector";
 import { analyzeTradesForGame, classifyTradeType } from "./tradeAnalyzer";
 import { analyzeGame } from "./gameAnalyzer";
+import { isOpeningBookFen } from "./openingBook";
 import type { LichessGameRaw } from "./types";
 import { escapeLike, sanitizeSubmittedAnalysis, validateFenInput, validateGameId, validateUsername } from "../security";
 
@@ -840,5 +841,78 @@ describe("engine v4 strict Chess.com badge rules", () => {
         lichessJudgment: "Blunder",
       })
     ).toBe("inaccuracy");
+  });
+});
+
+describe("engine v5 Chess.com Expected Points model & opening book", () => {
+  test("isOpeningBookFen recognizes standard theory including London vs Caro-Kann", () => {
+    const london = new Chess();
+    for (const san of ["d4", "c6", "Bf4", "d5"]) london.move(san);
+    expect(isOpeningBookFen(london.fen().split(" ").slice(0, 4).join(" "))).toBe(true);
+
+    const sicilian = new Chess();
+    for (const san of ["e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6"]) sicilian.move(san);
+    expect(isOpeningBookFen(sicilian.fen().split(" ").slice(0, 4).join(" "))).toBe(true);
+
+    const randomMove = new Chess();
+    for (const san of ["h4", "a5", "Rh3", "Ra6"]) randomMove.move(san);
+    expect(isOpeningBookFen(randomMove.fen().split(" ").slice(0, 4).join(" "))).toBe(false);
+  });
+
+  test("classifyMove follows exact Chess.com Expected Points bands and Forced moves", () => {
+    const base = {
+      ply: 24,
+      openingPly: 4,
+      winPctBefore: 55,
+      cpBeforeForMover: 50,
+      mateBeforeForMover: null,
+      mateAfterForMover: null,
+      isSacrifice: false,
+      isOnlyGoodMove: false,
+      lichessJudgment: null,
+    };
+
+    expect(classifyMove({ ...base, winPctAfter: 55, winPctLoss: 0, cpLoss: 0, cpAfterForMover: 50, isBestMatch: true })).toBe("best");
+    expect(classifyMove({ ...base, winPctAfter: 54, winPctLoss: 1.0, cpLoss: 12, cpAfterForMover: 38, isBestMatch: false })).toBe("excellent");
+    // Even if Lichess tagged Inaccuracy, 3.5% EP loss belongs in Chess.com Good band (2..5%)
+    expect(classifyMove({ ...base, winPctAfter: 51.5, winPctLoss: 3.5, cpLoss: 42, cpAfterForMover: 8, isBestMatch: false, lichessJudgment: "Inaccuracy" })).toBe("good");
+    expect(classifyMove({ ...base, winPctAfter: 48.5, winPctLoss: 6.5, cpLoss: 75, cpAfterForMover: -25, isBestMatch: false })).toBe("inaccuracy");
+    expect(classifyMove({ ...base, winPctAfter: 41.0, winPctLoss: 14.0, cpLoss: 165, cpAfterForMover: -115, isBestMatch: false })).toBe("mistake");
+    expect(classifyMove({ ...base, winPctAfter: 31.0, winPctLoss: 24.0, cpLoss: 290, cpAfterForMover: -240, isBestMatch: false })).toBe("blunder");
+    expect(classifyMove({ ...base, winPctAfter: 55, winPctLoss: 0, cpLoss: 0, cpAfterForMover: 50, isBestMatch: true, isForcedMove: true })).toBe("forced");
+  });
+
+  test("neutralizes Stockfish 10 side-to-move tempo offset so 1. d4 is Book and not Mistake", () => {
+    const raw: LichessGameRaw = {
+      id: "sfTempo1",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: { user: { name: "Hero", id: "hero" }, rating: 1500 },
+        black: { user: { name: "Villain", id: "villain" }, rating: 1500 },
+      },
+      winner: "white",
+      opening: { eco: "B10", name: "Caro-Kann Defense", ply: 1 },
+      moves: "d4 c6 Bf4 d5 e3 Nf6",
+      // Simulates Stockfish 10 Contempt=24 alternating evals (White-to-move +90, Black-to-move +3)
+      analysis: [
+        { eval: 3, best: "e2e4", secondEval: 112, judgment: { name: "Mistake", comment: "Mistake." } },
+        { eval: 88, best: "d7d5", secondEval: 14 },
+        { eval: 37, best: "e2e3", secondEval: 86 },
+        { eval: 95, best: "g8f6", secondEval: 44 },
+        { eval: 37, best: "e2e3", secondEval: 62 },
+        { eval: 111, best: "b8d7", secondEval: 41 },
+      ],
+    };
+    const res = analyzeGame(raw, "Hero", "stockfish")!;
+    expect(res.analyzed.moves[0].classification).toBe("book");
+    expect(res.analyzed.moves[2].classification).toBe("book");
+    expect(res.analyzed.moves[3].classification).toBe("book");
+    expect(res.game.books).toBeGreaterThanOrEqual(2);
   });
 });

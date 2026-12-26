@@ -155,6 +155,8 @@ export class StockfishClient {
           const line = String(e.data ?? "");
           if (line.includes("uciok")) {
             w.postMessage("setoption name Hash value 32");
+            w.postMessage("setoption name Contempt value 0");
+            w.postMessage("setoption name Analysis Contempt value Off");
             w.postMessage("isready");
           } else if (line.includes("readyok")) {
             w.removeEventListener("message", onMsg);
@@ -609,7 +611,7 @@ export class StockfishClient {
       const wAfter = moverWhite ? winPctFromWhiteEval(entry) : 100 - winPctFromWhiteEval(entry);
       const loss = wBefore - wAfter;
 
-      if (prevBest.bestUci && prevBest.bestUci !== ucis[i] && loss >= 5) {
+      if (prevBest.bestUci && prevBest.bestUci !== ucis[i] && loss >= 10) {
         const sanList = pvUciToSan(fensBefore[i], prevBest.pvUci, 6);
         if (sanList.length > 0) {
           entry.variation = sanList.join(" ");
@@ -617,10 +619,8 @@ export class StockfishClient {
         const bestSan = sanList[0] ?? prevBest.bestUci;
         if (loss >= 20) {
           entry.judgment = { name: "Blunder", comment: `Blunder. ${bestSan} was best.` };
-        } else if (loss >= 10) {
-          entry.judgment = { name: "Mistake", comment: `Mistake. ${bestSan} was best.` };
         } else {
-          entry.judgment = { name: "Inaccuracy", comment: `Inaccuracy. ${bestSan} was best.` };
+          entry.judgment = { name: "Mistake", comment: `Mistake. ${bestSan} was best.` };
         }
       }
 

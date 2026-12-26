@@ -70,6 +70,7 @@ describe("format helpers", () => {
       "best",
       "excellent",
       "good",
+      "forced",
       "interesting",
       "book",
       "inaccuracy",
@@ -90,6 +91,12 @@ describe("format helpers", () => {
       "winner",
       "checkmate_dark",
       "checkmate_light",
+      "draw_dark",
+      "draw_light",
+      "resign_dark",
+      "resign_light",
+      "timeout_dark",
+      "timeout_light",
     ];
     for (const sp of allSpecial) {
       expect(SPECIAL_BADGE_CONFIG[sp]).toBeDefined();
