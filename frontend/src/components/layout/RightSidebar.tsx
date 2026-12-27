@@ -4,15 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowLeftRight,
-  BookOpen,
-  Clock,
-  List,
   Loader2,
   Menu,
-  Microscope,
   Moon,
   PanelRightClose,
   PanelRightOpen,
@@ -20,24 +13,33 @@ import {
   RotateCcw,
   Settings,
   Sun,
-  Target,
   User,
   X,
 } from "lucide-react";
+import { ChessFeatureIcon, TimeControlIcon, type ChessFeatureIconKind } from "@/components/chess/ChessComIcon";
 import { useApp } from "@/lib/context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: Activity },
-  { href: "/games", label: "Games", icon: List },
-  { href: "/analysis", label: "Analysis", icon: Microscope },
-  { href: "/reports", label: "Reports", icon: Clock },
-  { href: "/losses", label: "Losses", icon: AlertTriangle },
-  { href: "/patterns", label: "Patterns", icon: Target },
-  { href: "/openings", label: "Openings", icon: BookOpen },
-  { href: "/trades", label: "Trades", icon: ArrowLeftRight },
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: ChessFeatureIconKind | "rapid";
+}> = [
+  { href: "/", label: "Overview", icon: "news" },
+  { href: "/games", label: "Games", icon: "play" },
+  { href: "/analysis", label: "Analysis", icon: "watch" },
+  { href: "/reports", label: "Reports", icon: "rapid" },
+  { href: "/losses", label: "Losses", icon: "rush" },
+  { href: "/patterns", label: "Patterns", icon: "puzzles" },
+  { href: "/openings", label: "Openings", icon: "learn" },
+  { href: "/trades", label: "Trades", icon: "battle" },
 ];
+
+function NavIcon({ icon, size = 17 }: { icon: ChessFeatureIconKind | "rapid"; size?: number }) {
+  if (icon === "rapid") return <TimeControlIcon speed="rapid" size={size} />;
+  return <ChessFeatureIcon kind={icon} size={size} />;
+}
 
 export function RightSidebar() {
   const pathname = usePathname();
@@ -155,7 +157,7 @@ export function RightSidebar() {
               </div>
 
               <nav className="flex flex-col gap-0.5" aria-label="Mobile navigation">
-                {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+                {NAV_ITEMS.map(({ href, label, icon }) => {
                   const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
                   return (
                     <Link
@@ -170,7 +172,7 @@ export function RightSidebar() {
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                       )}
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <NavIcon icon={icon} size={17} />
                       <span className="flex-1">{label}</span>
                       {active && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
                     </Link>
@@ -262,7 +264,7 @@ export function RightSidebar() {
             className="flex-1 overflow-y-auto py-2 px-2 flex flex-col gap-0.5"
             aria-label="Primary navigation"
           >
-            {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            {NAV_ITEMS.map(({ href, label, icon }) => {
               const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
               return (
                 <Link
@@ -279,7 +281,7 @@ export function RightSidebar() {
                       : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60"
                   )}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <NavIcon icon={icon} size={17} />
                   {!collapsed && <span className="flex-1">{label}</span>}
                   {!collapsed && active && (
                     <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />

@@ -26,6 +26,7 @@ import { useApp } from "@/lib/context";
 import { BADGE_CONFIG, formatClock, formatEvalScore, speedLabel, statusLabel } from "@/lib/format";
 import type { BadgeCounts, GameDetailResponse, MoveClassification, SpecialBadgeType } from "@/lib/types";
 import { ChessBoard, type BoardArrow, type GameEndBanner } from "@/components/chess/ChessBoard";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { EvalBar } from "@/components/chess/EvalBar";
 import { MoveBadge, SpecialChessBadge, patternToSpecialBadge } from "@/components/chess/MoveBadge";
 import { EvalGraph } from "@/components/charts/EvalGraph";
@@ -744,6 +745,7 @@ export function GameReviewClient({
                 </Button>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <TimeControlIcon speed={meta.speed} size={16} />
                     <h1 className="font-heading font-bold text-xs">{speedLabel(meta.speed)}</h1>
                     <Badge
                       variant={meta.result === "win" ? "success" : meta.result === "loss" ? "destructive" : "secondary"}

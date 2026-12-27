@@ -7,6 +7,7 @@ import { apiGet, filterQuery } from "@/lib/api";
 import { useApp } from "@/lib/context";
 import { BADGE_CONFIG, formatRelativeDate, formatTimeControl, speedLabel, statusLabel } from "@/lib/format";
 import type { GameSummaryItem, GlobalFilters } from "@/lib/types";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { MoveBadge, SpecialChessBadge } from "@/components/chess/MoveBadge";
 import { FilterBar } from "@/components/layout/FilterBar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -171,9 +172,14 @@ export function GamesClient({
               data?.games.map((g) => (
                 <TableRow key={g.id}>
                   <TableCell className="whitespace-nowrap">
-                    <div className="font-medium">{speedLabel(g.speed)}</div>
-                    <div className="text-[10px] text-muted-foreground tabular-nums">
-                      {formatTimeControl(g.clock_initial, g.clock_increment)}
+                    <div className="flex items-center gap-2">
+                      <TimeControlIcon speed={g.speed} size={16} />
+                      <div>
+                        <div className="font-medium leading-tight">{speedLabel(g.speed)}</div>
+                        <div className="text-[10px] text-muted-foreground tabular-nums">
+                          {formatTimeControl(g.clock_initial, g.clock_increment)}
+                        </div>
+                      </div>
                     </div>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">

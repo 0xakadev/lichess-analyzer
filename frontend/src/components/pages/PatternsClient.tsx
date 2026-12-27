@@ -19,6 +19,7 @@ import { useApp } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, PatternEventItem } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { ChessBoard, type BoardArrow } from "@/components/chess/ChessBoard";
 import { MiniBoardPreview } from "@/components/chess/MiniBoardPreview";
 import { SpecialChessBadge, patternToSpecialBadge } from "@/components/chess/MoveBadge";
@@ -167,7 +168,10 @@ export function PatternsClient({
             <div className="flex-1 min-w-0 text-xs">
               <div className="flex items-center justify-between gap-1 mb-0.5">
                 <span className="font-semibold truncate">vs {ex.opponent_name ?? "Opponent"}</span>
-                <span className="text-[10px] text-muted-foreground shrink-0">{speedLabel(ex.speed)}</span>
+                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
+                  <TimeControlIcon speed={ex.speed} size={13} />
+                  {speedLabel(ex.speed)}
+                </span>
               </div>
               <div className="font-mono text-[11px] mb-1">
                 <span className="text-red-600 dark:text-red-400">Played {ex.played_san}</span>

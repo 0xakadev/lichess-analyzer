@@ -17,6 +17,7 @@ import { apiGet, filterQuery } from "@/lib/api";
 import { useApp } from "@/lib/context";
 import { speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters, RatingPoint, SpeedFilter } from "@/lib/types";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { FilterBar } from "@/components/layout/FilterBar";
 import { RatingChart } from "@/components/charts/RatingChart";
 import { BarBreakdown } from "@/components/charts/BarBreakdown";
@@ -200,7 +201,10 @@ export function ReportsClient({
                 {data.comparison.map((row) => (
                   <TableRow key={row.speed}>
                     <TableCell className="font-semibold whitespace-nowrap">
-                      {speedLabel(row.speed)}
+                      <span className="inline-flex items-center gap-1.5">
+                        <TimeControlIcon speed={row.speed} size={16} />
+                        {speedLabel(row.speed)}
+                      </span>
                       {row.percentile !== null && (
                         <span className="block text-[10px] text-muted-foreground font-normal">
                           Better than {row.percentile}%

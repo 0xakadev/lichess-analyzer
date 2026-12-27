@@ -11,6 +11,7 @@ import { Progress } from "./progress";
 import { Tabs, TabsList, TabsTrigger } from "./tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./table";
 import { ExpandablePanel, PageHeader } from "./expandable-panel";
+import { ChessFeatureIcon, TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { MoveBadge, SpecialChessBadge } from "@/components/chess/MoveBadge";
 import { EvalBar } from "@/components/chess/EvalBar";
 import { BarBreakdown } from "@/components/charts/BarBreakdown";
@@ -114,6 +115,12 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
         <SpecialChessBadge type="winner" size="sm" showLabel />
         <SpecialChessBadge type="checkmate_dark" size="sm" showLabel />
         <SpecialChessBadge type="checkmate_light" size="sm" showLabel />
+        <TimeControlIcon speed="bullet" size={16} />
+        <TimeControlIcon speed="blitz" size={16} />
+        <TimeControlIcon speed="rapid" size={16} />
+        <TimeControlIcon speed="classical" size={16} />
+        <ChessFeatureIcon kind="puzzles" size={16} />
+        <ChessFeatureIcon kind="learn" size={16} />
         <EvalBar cpWhite={230} mateWhite={null} orientation="white" />
         <BarBreakdown wins={6} draws={1} losses={3} showLegend />
       </div>
@@ -132,6 +139,12 @@ describe("shadcn/ui Neutral + Inter & Chess UI components", () => {
     expect(html).toContain("Fork");
     expect(html).toContain("Winner");
     expect(html).toContain("Checkmate");
+    expect(html).toContain("/icons/chesscom/bullet.svg");
+    expect(html).toContain("/icons/chesscom/blitz.svg");
+    expect(html).toContain("/icons/chesscom/rapid.svg");
+    expect(html).toContain("/icons/chesscom/classical.svg");
+    expect(html).toContain("/icons/chesscom/puzzles.svg");
+    expect(html).toContain("/icons/chesscom/learn.svg");
     expect(html).toContain("Evaluation: +2.3");
     expect(html).toContain("role=\"meter\"");
     expect(html).toContain("scaleY(");

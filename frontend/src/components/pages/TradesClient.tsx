@@ -18,6 +18,7 @@ import { apiGet, filterQuery } from "@/lib/api";
 import { useApp } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, TradeEventItem } from "@/lib/types";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { FilterBar } from "@/components/layout/FilterBar";
 import { ChessBoard, type BoardArrow } from "@/components/chess/ChessBoard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -447,10 +448,17 @@ export function TradesClient({
                             {(ev.eval_delta_cp / 100).toFixed(2)}
                           </span>
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
-                          vs {ev.opponent_name ?? "Opponent"} · {speedLabel(ev.speed)} · m{Math.floor(ev.ply / 2) + 1} ·{" "}
-                          {ev.initiator === "user" ? "You initiated" : "Opp initiated"} · {ev.material_context} ·{" "}
-                          {formatEvalScore(ev.eval_before_cp, null)} → {formatEvalScore(ev.eval_after_cp, null)}
+                        <div className="text-[11px] text-muted-foreground flex items-center gap-1 flex-wrap">
+                          <span>vs {ev.opponent_name ?? "Opponent"} ·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <TimeControlIcon speed={ev.speed} size={13} />
+                            {speedLabel(ev.speed)}
+                          </span>
+                          <span>
+                            · m{Math.floor(ev.ply / 2) + 1} ·{" "}
+                            {ev.initiator === "user" ? "You initiated" : "Opp initiated"} · {ev.material_context} ·{" "}
+                            {formatEvalScore(ev.eval_before_cp, null)} → {formatEvalScore(ev.eval_after_cp, null)}
+                          </span>
                         </div>
                       </button>
                     );

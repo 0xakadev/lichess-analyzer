@@ -4,6 +4,7 @@ import React from "react";
 import { X } from "lucide-react";
 import { useApp } from "@/lib/context";
 import type { ColorFilter, DaysFilter, SpeedFilter } from "@/lib/types";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -61,12 +62,13 @@ export function FilterBar({
                   aria-pressed={active}
                   onClick={() => setFilters((f) => ({ ...f, speed: s.value }))}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
+                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
                     active
                       ? "bg-card dark:bg-[#383838] text-foreground shadow-none ring-1 ring-border"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
+                  {s.value !== "all" && <TimeControlIcon speed={s.value} size={13} />}
                   {s.label}
                 </button>
               );

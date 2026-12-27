@@ -5,20 +5,16 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
-  Award,
   BarChart3,
-  Clock,
   ExternalLink,
-  Flame,
-  Play,
   ShieldAlert,
   TrendingUp,
-  Zap,
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
 import { useApp } from "@/lib/context";
 import { BADGE_CONFIG, formatRelativeDate, playTimeHours, speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters, MoveClassification, OverviewResponse } from "@/lib/types";
+import { ChessFeatureIcon, TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { MoveBadge, SpecialChessBadge } from "@/components/chess/MoveBadge";
 import { FilterBar } from "@/components/layout/FilterBar";
 import { RatingChart } from "@/components/charts/RatingChart";
@@ -30,14 +26,6 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExpandablePanel, PageHeader } from "@/components/ui/expandable-panel";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-
-const SPEED_ICONS: Record<string, React.ReactNode> = {
-  bullet: <Zap className="w-4 h-4 text-amber-500" />,
-  blitz: <Flame className="w-4 h-4 text-blue-500" />,
-  rapid: <Clock className="w-4 h-4 text-emerald-500" />,
-  classical: <Award className="w-4 h-4 text-purple-500" />,
-  ultraBullet: <Zap className="w-4 h-4 text-red-500" />,
-};
 
 export function OverviewClient({
   initialData,
@@ -102,7 +90,7 @@ export function OverviewClient({
           <TableRow key={g.id}>
             <TableCell className="whitespace-nowrap">
               <span className="inline-flex items-center gap-1.5 font-medium">
-                {SPEED_ICONS[g.speed]}
+                <TimeControlIcon speed={g.speed} size={16} />
                 {speedLabel(g.speed)}
               </span>
             </TableCell>
@@ -254,7 +242,7 @@ export function OverviewClient({
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="brand" size="sm" asChild>
             <Link href="/patterns?tab=drills">
-              <Play className="w-3.5 h-3.5" />
+              <ChessFeatureIcon kind="puzzles" size={15} />
               Practice mistakes
             </Link>
           </Button>
@@ -321,7 +309,7 @@ export function OverviewClient({
                     <div className="cited-inner-card px-3 py-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                          {SPEED_ICONS[sp]}
+                          <TimeControlIcon speed={sp} size={18} />
                           {speedLabel(sp)}
                         </div>
                         {prog !== 0 && (

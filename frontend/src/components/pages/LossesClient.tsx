@@ -18,6 +18,7 @@ import { useApp } from "@/lib/context";
 import { formatClock, formatEvalScore, formatRelativeDate, speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
+import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { SpecialChessBadge } from "@/components/chess/MoveBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -190,7 +191,10 @@ export function LossesClient({
               <SpecialChessBadge type="critical" size="xs" showLabel={false} />
               Peak +{(g.max_advantage_cp / 100).toFixed(1)}
             </span>
-            <span className="text-[10px] text-muted-foreground">{speedLabel(g.speed)}</span>
+            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+              <TimeControlIcon speed={g.speed} size={13} />
+              {speedLabel(g.speed)}
+            </span>
           </div>
           <div className="text-xs font-semibold truncate">
             vs {g.opponent_name} {g.opponent_rating ? `(${g.opponent_rating})` : ""}
