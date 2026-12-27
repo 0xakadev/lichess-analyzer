@@ -1,20 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { useApp } from "@/lib/context";
+import { useFilters } from "@/lib/context";
 import { formatClock, formatEvalScore, formatRelativeDate, speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
@@ -26,6 +18,11 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { ExpandablePanel, PageHeader } from "@/components/ui/expandable-panel";
 import { cn } from "@/lib/utils";
+
+const LossMoveHistogramChart = dynamic(
+  () => import("@/components/charts/AnalyticsBarCharts").then((m) => m.LossMoveHistogramChart),
+  { ssr: false, loading: () => <div className="h-[180px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
 
 export interface LossesResponse {
   totalLosses: number;
@@ -99,18 +96,12 @@ export function LossesClient({
   initialReason?: string;
   initialPhase?: string;
 }) {
-  const { username, filters, refreshTick } = useApp();
+  const { username, filters, refreshTick } = useFilters();
   const [reason, setReason] = useState(initialReason);
   const [phase, setPhase] = useState(initialPhase);
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<LossesResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialReason}:${initialPhase}:1:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${reason}:${phase}:${page}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
   const isFirstRender = useRef(true);
-
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
@@ -119,64 +110,30 @@ export function LossesClient({
     setPage(1);
   }, [username, filters, reason, phase]);
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    apiGet<LossesResponse>(
-      `/api/users/${encodeURIComponent(username)}/losses${filterQuery(filters, {
-        reason,
-        phase,
-        page,
-        pageSize: 20,
-      })}`
-    )
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, reason, phase, page, refreshTick, initialData, currentKey, initialKey]);
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:${initialReason}:${initialPhase}:1:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${reason}:${phase}:${page}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
 
-  const renderHistogram = (h: number) => (
-    <div style={{ width: "100%", height: h }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data?.moveHistogram ?? []} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
-          <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 10 }} />
-          <Tooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.35 }}
-            contentStyle={{
-              backgroundColor: "var(--popover)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              fontSize: 12,
-              color: "var(--popover-foreground)",
-            }}
-            itemStyle={{ color: "var(--popover-foreground)" }}
-            labelStyle={{ color: "var(--popover-foreground)", fontWeight: 600, marginBottom: 2 }}
-            formatter={(v: unknown) => [`${v} losses`, "Decisive turn"]}
-          />
-          <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-            {(data?.moveHistogram ?? []).map((b, i) => (
-              <Cell
-                key={b.label}
-                fill={i === 1 ? "#ef4444" : i === 2 ? "#f59e0b" : "#3b82f6"}
-              />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "losses", filters, reason, phase, page, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<LossesResponse>(
+        `/api/users/${encodeURIComponent(username)}/losses${filterQuery(filters, {
+          reason,
+          phase,
+          page,
+          pageSize: 20,
+        })}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
+
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
+
+  const renderHistogram = (h: number) => <LossMoveHistogramChart data={data?.moveHistogram ?? []} height={h} />;
 
   const renderThrows = (rows: LossesResponse["biggestThrows"]) => (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">

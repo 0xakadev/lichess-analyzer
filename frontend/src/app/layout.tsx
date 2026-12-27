@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
-import { Geist, Geist_Mono, Inter } from "next/font/google";
+import { Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import { AppProvider } from "@/lib/context";
 import { RightSidebar } from "@/components/layout/RightSidebar";
@@ -12,7 +12,6 @@ const inter = Inter({
   weight: ["400", "500", "600", "700", "800"],
   variable: "--font-inter",
 });
-const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
@@ -58,9 +57,12 @@ export const metadata: Metadata = {
     description: DEFAULT_DESC,
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: DEFAULT_TITLE,
     description: DEFAULT_DESC,
+  },
+  alternates: {
+    canonical: "/",
   },
   robots: {
     index: true,
@@ -81,7 +83,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${geistSans.variable} ${geistMono.variable} ${initialTheme === "dark" ? "dark" : ""}`}
+      className={`${inter.variable} ${geistMono.variable} ${initialTheme === "dark" ? "dark" : ""}`}
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-background text-foreground font-sans antialiased">

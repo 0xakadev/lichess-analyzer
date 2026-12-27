@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,14 +13,18 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { useApp } from "@/lib/context";
+import { useFilters, useSync } from "@/lib/context";
 import { BADGE_CONFIG, formatRelativeDate, playTimeHours, speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters, MoveClassification, OverviewResponse } from "@/lib/types";
 import { ChessFeatureIcon, TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { MoveBadge, SpecialChessBadge } from "@/components/chess/MoveBadge";
 import { FilterBar } from "@/components/layout/FilterBar";
-import { RatingChart } from "@/components/charts/RatingChart";
 import { BarBreakdown } from "@/components/charts/BarBreakdown";
+
+const RatingChart = dynamic(
+  () => import("@/components/charts/RatingChart").then((m) => m.RatingChart),
+  { ssr: false, loading: () => <div className="h-[220px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,37 +42,27 @@ export function OverviewClient({
   initialUsername: string;
   initialFilters: GlobalFilters;
 }) {
-  const { username, filters, refreshTick, triggerSync } = useApp();
-  const [data, setData] = useState<OverviewResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
-  const [error, setError] = useState<string | null>(null);
+  const { username, filters, refreshTick } = useFilters();
+  const { triggerSync } = useSync();
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setError(null);
-    apiGet<OverviewResponse>(`/api/users/${encodeURIComponent(username)}/overview${filterQuery(filters)}`)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, refreshTick, initialData, currentKey, initialKey]);
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "overview", filters, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<OverviewResponse>(
+        `/api/users/${encodeURIComponent(username)}/overview${filterQuery(filters)}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
+
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
+  const error = query.error instanceof Error ? query.error.message : query.error ? String(query.error) : null;
 
   const s = data?.summary;
   const totalBad = (s?.blunders ?? 0) + (s?.mistakes ?? 0) + (s?.misses ?? 0) + (s?.inaccuracies ?? 0);

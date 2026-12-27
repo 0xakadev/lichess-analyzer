@@ -6,6 +6,7 @@ import { OpeningsClient, type OpeningsResponse } from "@/components/pages/Openin
 export const metadata: Metadata = {
   title: "Openings",
   description: "Explore your opening move tree, win rates, recurring leaks, and castling habits.",
+  alternates: { canonical: "/openings" },
 };
 
 export default async function OpeningsPage({

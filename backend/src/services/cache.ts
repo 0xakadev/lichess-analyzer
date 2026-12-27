@@ -181,6 +181,7 @@ export class JsonResponseCache {
       return new Response(null, {
         status: 304,
         headers: {
+          "Cache-Control": "private, no-cache",
           ETag: entry.etag,
           Vary: "Accept-Encoding",
         },
@@ -194,6 +195,7 @@ export class JsonResponseCache {
           "Content-Type": "application/json; charset=UTF-8",
           "Content-Encoding": "gzip",
           "Content-Length": String(entry.gzip.byteLength),
+          "Cache-Control": "private, no-cache",
           ETag: entry.etag,
           Vary: "Accept-Encoding",
         },
@@ -204,6 +206,7 @@ export class JsonResponseCache {
       status: 200,
       headers: {
         "Content-Type": "application/json; charset=UTF-8",
+        "Cache-Control": "private, no-cache",
         ETag: entry.etag,
         Vary: "Accept-Encoding",
       },

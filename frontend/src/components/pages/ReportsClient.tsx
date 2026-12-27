@@ -1,26 +1,30 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Clock, Flame, TrendingDown, TrendingUp } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { useApp } from "@/lib/context";
+import { useFilters } from "@/lib/context";
 import { speedLabel, statusLabel } from "@/lib/format";
 import type { GlobalFilters, RatingPoint, SpeedFilter } from "@/lib/types";
 import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { FilterBar } from "@/components/layout/FilterBar";
-import { RatingChart } from "@/components/charts/RatingChart";
 import { BarBreakdown } from "@/components/charts/BarBreakdown";
+
+const RatingChart = dynamic(
+  () => import("@/components/charts/RatingChart").then((m) => m.RatingChart),
+  { ssr: false, loading: () => <div className="h-[220px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
+const HourlyWinRateChart = dynamic(
+  () => import("@/components/charts/AnalyticsBarCharts").then((m) => m.HourlyWinRateChart),
+  { ssr: false, loading: () => <div className="h-[180px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
+const TiltBucketsChart = dynamic(
+  () => import("@/components/charts/AnalyticsBarCharts").then((m) => m.TiltBucketsChart),
+  { ssr: false, loading: () => <div className="h-[150px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ExpandablePanel, PageHeader } from "@/components/ui/expandable-panel";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -92,9 +96,7 @@ export function ReportsClient({
   initialFilters: GlobalFilters;
   initialSpeedParam?: SpeedFilter;
 }) {
-  const { username, filters, setFilters, refreshTick } = useApp();
-  const [data, setData] = useState<ReportsResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
+  const { username, filters, setFilters, refreshTick } = useFilters();
 
   // Sync URL ?speed= deep link (e.g. from Overview per-speed cards) into global filters once
   const appliedSpeedParam = useRef(false);
@@ -106,64 +108,26 @@ export function ReportsClient({
   }, [initialSpeedParam, setFilters]);
 
   const effectiveSpeed = initialSpeedParam && !appliedSpeedParam.current ? initialSpeedParam : filters.speed;
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:0`;
-  const currentKey = `${username}:${effectiveSpeed}:${filters.color}:${filters.days}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
+  const effectiveFilters = { ...filters, speed: effectiveSpeed };
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:0`;
+  const currentKey = `${username}:${effectiveSpeed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    apiGet<ReportsResponse>(
-      `/api/users/${encodeURIComponent(username)}/reports${filterQuery({ ...filters, speed: effectiveSpeed })}`
-    )
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, effectiveSpeed, refreshTick, initialData, currentKey, initialKey]);
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "reports", effectiveFilters, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<ReportsResponse>(
+        `/api/users/${encodeURIComponent(username)}/reports${filterQuery(effectiveFilters)}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
 
-  const renderHourlyChart = (h: number) => (
-    <div style={{ width: "100%", height: h }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data?.hourly ?? []} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="hour" tick={{ fill: "var(--muted-foreground)", fontSize: 10 }} tickFormatter={(hr) => `${hr}h`} />
-          <YAxis domain={[0, 100]} tick={{ fill: "var(--muted-foreground)", fontSize: 10 }} unit="%" />
-          <Tooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.35 }}
-            contentStyle={{
-              backgroundColor: "var(--popover)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              fontSize: 12,
-              color: "var(--popover-foreground)",
-            }}
-            itemStyle={{ color: "var(--popover-foreground)" }}
-            labelStyle={{ color: "var(--popover-foreground)", fontWeight: 600, marginBottom: 2 }}
-            labelFormatter={(hr) => `${String(hr).padStart(2, "0")}:00 UTC`}
-            formatter={(v: unknown, _n, p) => [`${v}% (${p?.payload?.games ?? 0} games)`, "Win Rate"]}
-          />
-          <Bar dataKey="winRate" radius={[3, 3, 0, 0]} isAnimationActive={false}>
-            {(data?.hourly ?? []).map((hr) => (
-              <Cell
-                key={hr.hour}
-                fill={hr.games < 3 ? "#525252" : hr.winRate >= 52 ? "#22c55e" : hr.winRate >= 42 ? "#f59e0b" : "#ef4444"}
-              />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
+
+  const renderHourlyChart = (h: number) => <HourlyWinRateChart data={data?.hourly ?? []} height={h} />;
 
   return (
     <div>
@@ -402,36 +366,7 @@ export function ReportsClient({
                     </div>
                   </div>
                 </div>
-                <div style={{ width: "100%", height: 150 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data.tilt.buckets} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-                      <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} tick={{ fill: "var(--muted-foreground)", fontSize: 10 }} unit="%" />
-                      <Tooltip
-                        cursor={{ fill: "var(--muted)", opacity: 0.35 }}
-                        contentStyle={{
-                          backgroundColor: "var(--popover)",
-                          border: "1px solid var(--border)",
-                          borderRadius: 8,
-                          fontSize: 12,
-                          color: "var(--popover-foreground)",
-                        }}
-                        itemStyle={{ color: "var(--popover-foreground)" }}
-                        labelStyle={{ color: "var(--popover-foreground)", fontWeight: 600, marginBottom: 2 }}
-                        formatter={(v: unknown, _n, p) => [`${v}% (${p?.payload?.games ?? 0} games)`, "Next-game Win Rate"]}
-                      />
-                      <Bar dataKey="winRate" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                        {data.tilt.buckets.map((b) => (
-                          <Cell
-                            key={b.label}
-                            fill={b.label === "After Win" ? "#22c55e" : b.label === "2nd Loss+" ? "#ef4444" : "#f59e0b"}
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                <TiltBucketsChart data={data.tilt.buckets} height={150} />
                 {data.tilt.afterLossWinRate + 5 < data.tilt.afterWinWinRate ? (
                   <p className="text-[11px] text-red-600 dark:text-red-400 mt-2 flex items-center gap-1.5">
                     <TrendingDown className="w-3.5 h-3.5 shrink-0" />

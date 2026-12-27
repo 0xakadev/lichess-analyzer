@@ -6,6 +6,7 @@ import { TradesClient, type TradesResponse } from "@/components/pages/TradesClie
 export const metadata: Metadata = {
   title: "Trades",
   description: "Analyze piece exchanges, queen trades, and missed simplifications in your games.",
+  alternates: { canonical: "/trades" },
 };
 
 export default async function TradesPage({

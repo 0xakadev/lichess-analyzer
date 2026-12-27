@@ -363,6 +363,8 @@ export interface FilterParams {
   speed?: string;
   color?: string;
   days?: number | null;
+  since?: number | null;
+  until?: number | null;
 }
 
 export const PIECE_VALUES: Record<string, number> = {

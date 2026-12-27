@@ -1,113 +1,49 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { apiGet, apiPost } from "./api";
+import { Provider as ReduxProvider } from "react-redux";
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiPost, parseDateRangeTimestamps } from "./api";
 import { parseUsernameInput } from "./format";
-import type {
-  AnimationSpeed,
-  BoardBorderStyle,
-  BoardTheme,
-  GlobalFilters,
-  PieceStyle,
-  SyncState,
-  UserSettings,
-} from "./types";
+import { idbClearPrefix } from "./indexedDbCache";
+import { createQueryClient } from "./queryClient";
+import {
+  bumpRefreshAction,
+  clearSyncNoticeAction,
+  DEFAULT_USER_SETTINGS,
+  DEFAULT_USERNAME,
+  hydrateSettings,
+  mergeSyncStateAction,
+  patchSettings,
+  resetAllSettings,
+  sanitizeSettings,
+  setColorThemeAction,
+  setFiltersAction,
+  setSettingsOpenAction,
+  setSyncNoticeAction,
+  setSyncStateAction,
+  setUsernameAction,
+  toggleSidebarCollapsed,
+  type ColorTheme,
+} from "./store/slices";
+import { makeStore, useAppDispatch, useAppSelector, type AppStore } from "./store/store";
+import type { BoardTheme, GlobalFilters, SyncState, UserSettings } from "./types";
 
-const DEFAULT_USERNAME = "DrNykterstein";
+export { DEFAULT_USER_SETTINGS };
+
 const SETTINGS_STORAGE_KEY = "lichess_coach_settings";
 
-export const DEFAULT_USER_SETTINGS: UserSettings = {
-  boardTheme: "chesscom",
-  pieceStyle: "staunty",
-  boardBorder: "clean",
-  showCoordinates: true,
-  animationSpeed: "normal",
-  soundEnabled: true,
-  soundVolume: 0.7,
-  defaultFilters: { speed: "all", color: "all", days: "all" },
-  defaultDepth: 18,
-  defaultMultiPv: 3,
-  sidebarCollapsed: false,
-};
+export interface TriggerSyncOptions {
+  full?: boolean;
+  maxGames?: number;
+}
 
-type ColorTheme = "dark" | "light";
-
-interface AppContextValue {
-  username: string;
-  setUsername: (name: string) => void;
-  filters: GlobalFilters;
-  setFilters: React.Dispatch<React.SetStateAction<GlobalFilters>>;
-  settings: UserSettings;
-  updateSettings: (patch: Partial<UserSettings>) => void;
-  resetSettings: () => void;
-  boardTheme: BoardTheme;
-  setBoardTheme: (theme: BoardTheme) => void;
-  colorTheme: ColorTheme;
-  setColorTheme: (theme: ColorTheme) => void;
-  toggleColorTheme: () => void;
-  settingsOpen: boolean;
-  setSettingsOpen: (open: boolean) => void;
-  toggleSidebar: () => void;
-  syncState: SyncState | null;
-  syncNotice: { type: "success" | "error"; text: string } | null;
-  dismissSyncNotice: () => void;
-  triggerSync: (full?: boolean) => Promise<void>;
+interface SyncActionsValue {
+  triggerSync: (opts?: boolean | TriggerSyncOptions) => Promise<void>;
   cancelSync: () => Promise<void>;
-  refreshTick: number;
-  bumpRefresh: () => void;
 }
 
-const AppContext = createContext<AppContextValue | null>(null);
-
-const VALID_BOARD_THEMES = new Set<BoardTheme>(["chesscom", "walnut", "slate", "ocean", "midnight"]);
-const VALID_PIECE_STYLES = new Set<PieceStyle>(["staunty", "flat", "bold", "vintage"]);
-const VALID_BORDERS = new Set<BoardBorderStyle>(["clean", "framed", "minimal"]);
-const VALID_ANIMS = new Set<AnimationSpeed>(["fast", "normal", "off"]);
-
-function sanitizeSettings(raw: Partial<UserSettings>, fallback: UserSettings): UserSettings {
-  const df = raw.defaultFilters;
-  return {
-    boardTheme:
-      raw.boardTheme && VALID_BOARD_THEMES.has(raw.boardTheme) ? raw.boardTheme : fallback.boardTheme,
-    pieceStyle:
-      raw.pieceStyle && VALID_PIECE_STYLES.has(raw.pieceStyle) ? raw.pieceStyle : fallback.pieceStyle,
-    boardBorder:
-      raw.boardBorder && VALID_BORDERS.has(raw.boardBorder) ? raw.boardBorder : fallback.boardBorder,
-    showCoordinates:
-      typeof raw.showCoordinates === "boolean" ? raw.showCoordinates : fallback.showCoordinates,
-    animationSpeed:
-      raw.animationSpeed && VALID_ANIMS.has(raw.animationSpeed)
-        ? raw.animationSpeed
-        : fallback.animationSpeed,
-    soundEnabled:
-      typeof raw.soundEnabled === "boolean" ? raw.soundEnabled : fallback.soundEnabled,
-    soundVolume:
-      typeof raw.soundVolume === "number" && Number.isFinite(raw.soundVolume)
-        ? Math.min(1, Math.max(0, raw.soundVolume))
-        : fallback.soundVolume,
-    defaultFilters: {
-      speed:
-        df?.speed === "bullet" ||
-        df?.speed === "blitz" ||
-        df?.speed === "rapid" ||
-        df?.speed === "classical"
-          ? df.speed
-          : "all",
-      color: df?.color === "white" || df?.color === "black" ? df.color : "all",
-      days: df?.days === "30" || df?.days === "90" || df?.days === "365" ? df.days : "all",
-    },
-    defaultDepth:
-      typeof raw.defaultDepth === "number" && [14, 18, 20, 22].includes(raw.defaultDepth)
-        ? raw.defaultDepth
-        : fallback.defaultDepth,
-    defaultMultiPv:
-      typeof raw.defaultMultiPv === "number" && raw.defaultMultiPv >= 1 && raw.defaultMultiPv <= 5
-        ? Math.floor(raw.defaultMultiPv)
-        : fallback.defaultMultiPv,
-    sidebarCollapsed:
-      typeof raw.sidebarCollapsed === "boolean" ? raw.sidebarCollapsed : fallback.sidebarCollapsed,
-  };
-}
+const SyncActionsContext = createContext<SyncActionsValue | null>(null);
 
 function writeCookie(name: string, value: string): void {
   try {
@@ -127,45 +63,54 @@ function persistSettings(next: UserSettings): void {
   writeCookie("lichess_coach_sidebar", next.sidebarCollapsed ? "1" : "0");
 }
 
-export function AppProvider({
+function applyThemeInstant(next: ColorTheme): void {
+  const root = document.documentElement;
+  root.classList.add("theme-switching");
+  root.classList.toggle("dark", next === "dark");
+  void window.getComputedStyle(root).color;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      root.classList.remove("theme-switching");
+    });
+  });
+  writeCookie("lichess_coach_theme", next);
+}
+
+function AppRuntimeBridge({
   children,
-  initialUsername = DEFAULT_USERNAME,
-  initialTheme = "dark",
-  initialSidebarCollapsed = false,
+  initialSidebarCollapsed,
 }: {
   children: React.ReactNode;
-  initialUsername?: string;
-  initialTheme?: ColorTheme;
-  initialSidebarCollapsed?: boolean;
+  initialSidebarCollapsed: boolean;
 }) {
-  const [username, setUsernameState] = useState<string>(initialUsername || DEFAULT_USERNAME);
-  const [colorTheme, setColorThemeState] = useState<ColorTheme>(initialTheme);
-  const [settings, setSettingsState] = useState<UserSettings>({
-    ...DEFAULT_USER_SETTINGS,
-    sidebarCollapsed: initialSidebarCollapsed,
-  });
-  const [filters, setFilters] = useState<GlobalFilters>(DEFAULT_USER_SETTINGS.defaultFilters);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [syncState, setSyncState] = useState<SyncState | null>(null);
-  const [syncNotice, setSyncNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const dispatch = useAppDispatch();
+  const queryClient = useQueryClient();
+  const username = useAppSelector((s) => s.filters.username);
+  const filters = useAppSelector((s) => s.filters.filters);
+  const syncStatus = useAppSelector((s) => s.sync.syncState?.status);
+  const syncStateRef = useRef<SyncState | null>(null);
+  syncStateRef.current = useAppSelector((s) => s.sync.syncState);
 
   const esRef = useRef<EventSource | null>(null);
+  const lastSseEventAtRef = useRef<number>(0);
   const lastCompletedAtRef = useRef<number | null>(null);
   const userInitiatedSyncRef = useRef<boolean>(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filtersRef = useRef<GlobalFilters>(filters);
+  filtersRef.current = filters;
 
-  const bumpRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
-  const dismissSyncNotice = useCallback(() => setSyncNotice(null), []);
+  const showNotice = useCallback(
+    (type: "success" | "error", text: string) => {
+      dispatch(setSyncNoticeAction({ type, text }));
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (type === "success") {
+        noticeTimerRef.current = setTimeout(() => dispatch(clearSyncNoticeAction()), 5500);
+      }
+    },
+    [dispatch]
+  );
 
-  const showNotice = useCallback((type: "success" | "error", text: string) => {
-    setSyncNotice({ type, text });
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    if (type === "success") {
-      noticeTimerRef.current = setTimeout(() => setSyncNotice(null), 5500);
-    }
-  }, []);
-
+  // Hydrate persisted settings from localStorage once on mount
   useEffect(() => {
     try {
       const savedJson = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -175,12 +120,12 @@ export function AppProvider({
           ...DEFAULT_USER_SETTINGS,
           sidebarCollapsed: initialSidebarCollapsed,
         });
-        setSettingsState(hydrated);
-        setFilters(hydrated.defaultFilters);
+        dispatch(hydrateSettings(hydrated));
+        dispatch(setFiltersAction(hydrated.defaultFilters));
       } else {
         const savedTheme = window.localStorage.getItem("lichess_coach_board_theme") as BoardTheme | null;
-        if (savedTheme && VALID_BOARD_THEMES.has(savedTheme)) {
-          setSettingsState((prev) => ({ ...prev, boardTheme: savedTheme }));
+        if (savedTheme) {
+          dispatch(patchSettings({ boardTheme: savedTheme }));
         }
       }
     } catch {
@@ -189,100 +134,16 @@ export function AppProvider({
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, [initialSidebarCollapsed]);
+  }, [dispatch, initialSidebarCollapsed]);
 
-  const updateSettings = useCallback((patch: Partial<UserSettings>) => {
-    setSettingsState((prev) => {
-      const next = sanitizeSettings({ ...prev, ...patch }, prev);
-      persistSettings(next);
-      return next;
-    });
-    if (patch.defaultFilters) {
-      setFilters(patch.defaultFilters);
-    }
-  }, []);
-
-  const resetSettings = useCallback(() => {
-    setSettingsState(DEFAULT_USER_SETTINGS);
-    setFilters(DEFAULT_USER_SETTINGS.defaultFilters);
-    persistSettings(DEFAULT_USER_SETTINGS);
-  }, []);
-
-  const toggleSidebar = useCallback(() => {
-    setSettingsState((prev) => {
-      const next = { ...prev, sidebarCollapsed: !prev.sidebarCollapsed };
-      persistSettings(next);
-      return next;
-    });
-  }, []);
-
-  const applyThemeInstant = useCallback((next: ColorTheme) => {
-    const root = document.documentElement;
-    root.classList.add("theme-switching");
-    root.classList.toggle("dark", next === "dark");
-    void window.getComputedStyle(root).color;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        root.classList.remove("theme-switching");
-      });
-    });
-    writeCookie("lichess_coach_theme", next);
-  }, []);
-
-  const setColorTheme = useCallback(
-    (next: ColorTheme) => {
-      setColorThemeState(next);
-      applyThemeInstant(next);
-    },
-    [applyThemeInstant]
-  );
-
-  const toggleColorTheme = useCallback(() => {
-    setColorThemeState((prev) => {
-      const next: ColorTheme = prev === "dark" ? "light" : "dark";
-      applyThemeInstant(next);
-      return next;
-    });
-  }, [applyThemeInstant]);
-
-  const setUsername = useCallback((raw: string) => {
-    const clean = parseUsernameInput(raw);
-    if (!clean) return;
-    setUsernameState(clean);
-    userInitiatedSyncRef.current = false;
-    lastCompletedAtRef.current = null;
-    setSyncNotice(null);
-    writeCookie("lichess_coach_username", clean);
-    try {
-      window.localStorage.setItem("lichess_coach_username", clean);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const setBoardTheme = useCallback(
-    (theme: BoardTheme) => {
-      updateSettings({ boardTheme: theme });
-    },
-    [updateSettings]
-  );
-
-  const applySyncState = useCallback(
+  const applyIncomingSync = useCallback(
     (incoming: SyncState) => {
-      setSyncState((prev) => {
-        const preservedDbCount = Math.max(
-          incoming.totalInDb ?? 0,
-          prev?.usernameLower === incoming.usernameLower ? (prev?.totalInDb ?? 0) : 0
-        );
-        return {
-          ...incoming,
-          totalInDb: incoming.totalInDb !== undefined ? incoming.totalInDb : preservedDbCount,
-          analyzedCount: incoming.totalInDb ?? incoming.analyzedCount ?? preservedDbCount,
-        };
-      });
+      dispatch(mergeSyncStateAction(incoming));
 
-      if (incoming.status === "running" && incoming.fetchedCount > 0 && incoming.fetchedCount % 50 === 0) {
-        bumpRefresh();
+      if (incoming.status === "running" && incoming.fetchedCount > 0 && incoming.fetchedCount % 60 === 0) {
+        void idbClearPrefix(`/api/users/${encodeURIComponent(incoming.username)}`);
+        void queryClient.invalidateQueries({ queryKey: ["user", incoming.username.toLowerCase()] });
+        dispatch(bumpRefreshAction());
       }
 
       if (
@@ -296,10 +157,12 @@ export function AppProvider({
         lastCompletedAtRef.current = incoming.finishedAt;
         if (wasInitiatedOrNew) {
           userInitiatedSyncRef.current = false;
-          bumpRefresh();
+          void idbClearPrefix(`/api/users/${encodeURIComponent(incoming.username)}`);
+          void queryClient.invalidateQueries({ queryKey: ["user", incoming.username.toLowerCase()] });
+          dispatch(bumpRefreshAction());
           showNotice(
             "success",
-            incoming.message || `Sync complete (${incoming.totalInDb ?? incoming.analyzedCount} games indexed)`
+            incoming.message || `Analysis ready (${incoming.totalInDb ?? incoming.analyzedCount} games cached)`
           );
         }
       }
@@ -309,101 +172,122 @@ export function AppProvider({
         showNotice("error", incoming.error);
       }
     },
-    [bumpRefresh, showNotice]
+    [dispatch, queryClient, showNotice]
   );
 
   const triggerSync = useCallback(
-    async (full = false) => {
+    async (opts?: boolean | TriggerSyncOptions) => {
+      const full = typeof opts === "boolean" ? opts : Boolean(opts?.full);
+      const maxGames = typeof opts === "object" && opts?.maxGames ? opts.maxGames : full ? 1000 : 30;
+      const { since, until } = parseDateRangeTimestamps(filtersRef.current);
+      const prev = syncStateRef.current;
+
       userInitiatedSyncRef.current = true;
-      setSyncNotice(null);
-      setSyncState((prev) => ({
-        username,
-        usernameLower: username.toLowerCase(),
-        status: "running",
-        mode: full ? "full" : "incremental",
-        fetchedCount: 0,
-        analyzedCount: prev?.totalInDb ?? prev?.analyzedCount ?? 0,
-        newGamesCount: 0,
-        updatedGamesCount: 0,
-        skippedCount: 0,
-        totalInDb: prev?.totalInDb ?? prev?.analyzedCount ?? 0,
-        totalExpected: prev?.totalExpected ?? null,
-        message: full ? "Starting full re-sync from Lichess..." : "Checking Lichess for new games...",
-        startedAt: Date.now(),
-        finishedAt: null,
-        error: null,
-      }));
+      dispatch(clearSyncNoticeAction());
+      dispatch(
+        setSyncStateAction({
+          username,
+          usernameLower: username.toLowerCase(),
+          status: "running",
+          mode: full ? "full" : "quick",
+          fetchedCount: 0,
+          analyzedCount: prev?.totalInDb ?? prev?.analyzedCount ?? 0,
+          newGamesCount: 0,
+          updatedGamesCount: 0,
+          skippedCount: 0,
+          totalInDb: prev?.totalInDb ?? prev?.analyzedCount ?? 0,
+          totalExpected: maxGames,
+          hasMoreOnLichess: prev?.hasMoreOnLichess ?? true,
+          fullAnalyzed: prev?.fullAnalyzed ?? false,
+          message: full
+            ? `Analyzing up to ${maxGames} games in parallel chunks...`
+            : "Refreshing latest 30 games from Lichess...",
+          startedAt: Date.now(),
+          finishedAt: null,
+          error: null,
+        })
+      );
+
       try {
-        const res = await apiPost<SyncState>(`/api/users/${encodeURIComponent(username)}/sync`, { full });
-        applySyncState(res);
+        const res = await apiPost<SyncState>(`/api/users/${encodeURIComponent(username)}/sync`, {
+          full,
+          maxGames,
+          since,
+          until,
+        });
+        applyIncomingSync(res);
       } catch (err) {
         userInitiatedSyncRef.current = false;
         const msg = err instanceof Error ? err.message : String(err);
-        setSyncState((prev) => ({
-          username,
-          usernameLower: username.toLowerCase(),
-          status: "error",
-          mode: full ? "full" : "incremental",
-          fetchedCount: prev?.fetchedCount ?? 0,
-          analyzedCount: prev?.totalInDb ?? 0,
-          skippedCount: 0,
-          totalInDb: prev?.totalInDb ?? 0,
-          totalExpected: prev?.totalExpected ?? null,
-          message: msg,
-          startedAt: Date.now(),
-          finishedAt: Date.now(),
-          error: msg,
-        }));
+        dispatch(
+          setSyncStateAction({
+            username,
+            usernameLower: username.toLowerCase(),
+            status: "error",
+            mode: full ? "full" : "quick",
+            fetchedCount: prev?.fetchedCount ?? 0,
+            analyzedCount: prev?.totalInDb ?? 0,
+            skippedCount: 0,
+            totalInDb: prev?.totalInDb ?? 0,
+            totalExpected: prev?.totalExpected ?? null,
+            hasMoreOnLichess: prev?.hasMoreOnLichess ?? true,
+            fullAnalyzed: prev?.fullAnalyzed ?? false,
+            message: msg,
+            startedAt: Date.now(),
+            finishedAt: Date.now(),
+            error: msg,
+          })
+        );
         showNotice("error", msg);
       }
     },
-    [username, applySyncState, showNotice]
+    [username, dispatch, applyIncomingSync, showNotice]
   );
 
   const cancelSync = useCallback(async () => {
     userInitiatedSyncRef.current = false;
     try {
       const res = await apiPost<SyncState>(`/api/users/${encodeURIComponent(username)}/sync/cancel`);
-      applySyncState({
+      applyIncomingSync({
         ...res,
-        message: res.message || "Sync cancelled",
+        message: res.message || "Analysis cancelled",
       });
-      showNotice("success", "Sync cancelled");
+      showNotice("success", "Analysis cancelled");
     } catch {
-      setSyncState((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: prev.totalInDb && prev.totalInDb > 0 ? "done" : "idle",
-              message: "Sync cancelled",
-              finishedAt: Date.now(),
-              error: null,
-            }
-          : prev
-      );
-      showNotice("success", "Sync cancelled");
+      const prev = syncStateRef.current;
+      if (prev) {
+        dispatch(
+          setSyncStateAction({
+            ...prev,
+            status: prev.totalInDb && prev.totalInDb > 0 ? "done" : "idle",
+            message: "Analysis cancelled",
+            finishedAt: Date.now(),
+            error: null,
+          })
+        );
+      }
+      showNotice("success", "Analysis cancelled");
     }
-  }, [username, applySyncState, showNotice]);
+  }, [username, dispatch, applyIncomingSync, showNotice]);
 
+  // Connect SSE stream for live analysis progress (no automatic full-sync)
   useEffect(() => {
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
+      lastSseEventAtRef.current = 0;
     }
 
     let cancelled = false;
+    userInitiatedSyncRef.current = false;
+    lastCompletedAtRef.current = null;
 
-    void apiGet<SyncState>(`/api/users/${encodeURIComponent(username)}/sync/status`)
+    void fetch(`/api/users/${encodeURIComponent(username)}/sync/status`, { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<SyncState>) : null))
       .then((st) => {
-        if (cancelled) return;
+        if (cancelled || !st) return;
         lastCompletedAtRef.current = st.finishedAt;
-        setSyncState(st);
-        if (st.status === "idle" && (st.totalInDb ?? st.analyzedCount) === 0) {
-          userInitiatedSyncRef.current = true;
-          void apiPost<SyncState>(`/api/users/${encodeURIComponent(username)}/sync`, { full: true }).then((next) => {
-            if (!cancelled) applySyncState(next);
-          });
-        }
+        dispatch(setSyncStateAction(st));
       })
       .catch(() => {
         // ignore
@@ -413,8 +297,9 @@ export function AppProvider({
     esRef.current = es;
     es.addEventListener("sync", (ev) => {
       try {
+        lastSseEventAtRef.current = Date.now();
         const data = JSON.parse((ev as MessageEvent).data) as SyncState;
-        if (!cancelled) applySyncState(data);
+        if (!cancelled) applyIncomingSync(data);
       } catch {
         // ignore
       }
@@ -422,34 +307,134 @@ export function AppProvider({
 
     return () => {
       cancelled = true;
+      lastSseEventAtRef.current = 0;
       es.close();
       esRef.current = null;
     };
-  }, [username, applySyncState]);
+  }, [username, dispatch, applyIncomingSync]);
 
+  // Real-time status polling while a sync is running (fires whenever SSE hasn't delivered an actual event in 600ms,
+  // guaranteeing the UI never gets stuck if a proxy buffers SSE chunks)
   useEffect(() => {
-    if (syncState?.status !== "running") return;
+    if (syncStatus !== "running") return;
     let active = true;
     const poll = () => {
-      void apiGet<SyncState>(`/api/users/${encodeURIComponent(username)}/sync/status`)
+      if (Date.now() - lastSseEventAtRef.current < 600) return;
+      void fetch(`/api/users/${encodeURIComponent(username)}/sync/status`, { cache: "no-store" })
+        .then((r) => (r.ok ? (r.json() as Promise<SyncState>) : null))
         .then((st) => {
-          if (active) applySyncState(st);
+          if (active && st) applyIncomingSync(st);
         })
         .catch(() => {});
     };
-    const id = setInterval(poll, 1200);
+    const firstId = setTimeout(poll, 450);
+    const id = setInterval(poll, 750);
     return () => {
       active = false;
+      clearTimeout(firstId);
       clearInterval(id);
     };
-  }, [syncState?.status, username, applySyncState]);
+  }, [syncStatus, username, applyIncomingSync]);
 
-  const contextValue = useMemo<AppContextValue>(
+  const actions = useMemo(() => ({ triggerSync, cancelSync }), [triggerSync, cancelSync]);
+
+  return <SyncActionsContext.Provider value={actions}>{children}</SyncActionsContext.Provider>;
+}
+
+export function AppProvider({
+  children,
+  initialUsername = DEFAULT_USERNAME,
+  initialTheme = "dark",
+  initialSidebarCollapsed = false,
+}: {
+  children: React.ReactNode;
+  initialUsername?: string;
+  initialTheme?: ColorTheme;
+  initialSidebarCollapsed?: boolean;
+}) {
+  const storeRef = useRef<AppStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = makeStore({
+      initialUsername,
+      initialTheme,
+      initialSidebarCollapsed,
+    });
+  }
+  const [queryClient] = useState(() => createQueryClient());
+
+  return (
+    <ReduxProvider store={storeRef.current}>
+      <QueryClientProvider client={queryClient}>
+        <AppRuntimeBridge initialSidebarCollapsed={initialSidebarCollapsed}>{children}</AppRuntimeBridge>
+      </QueryClientProvider>
+    </ReduxProvider>
+  );
+}
+
+export function useSettings() {
+  const dispatch = useAppDispatch();
+  const settings = useAppSelector((s) => s.settings.settings);
+  const colorTheme = useAppSelector((s) => s.settings.colorTheme);
+  const settingsOpen = useAppSelector((s) => s.settings.settingsOpen);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const colorThemeRef = useRef(colorTheme);
+  colorThemeRef.current = colorTheme;
+
+  const updateSettings = useCallback(
+    (patch: Partial<UserSettings>) => {
+      const next = sanitizeSettings({ ...settingsRef.current, ...patch }, settingsRef.current);
+      persistSettings(next);
+      dispatch(patchSettings(patch));
+      if (patch.defaultFilters) {
+        dispatch(setFiltersAction(patch.defaultFilters));
+      }
+    },
+    [dispatch]
+  );
+
+  const resetSettings = useCallback(() => {
+    persistSettings(DEFAULT_USER_SETTINGS);
+    dispatch(resetAllSettings());
+    dispatch(setFiltersAction(DEFAULT_USER_SETTINGS.defaultFilters));
+  }, [dispatch]);
+
+  const toggleSidebar = useCallback(() => {
+    const next = { ...settingsRef.current, sidebarCollapsed: !settingsRef.current.sidebarCollapsed };
+    persistSettings(next);
+    dispatch(toggleSidebarCollapsed());
+  }, [dispatch]);
+
+  const setBoardTheme = useCallback(
+    (theme: BoardTheme) => {
+      updateSettings({ boardTheme: theme });
+    },
+    [updateSettings]
+  );
+
+  const setColorTheme = useCallback(
+    (next: ColorTheme) => {
+      dispatch(setColorThemeAction(next));
+      applyThemeInstant(next);
+    },
+    [dispatch]
+  );
+
+  const toggleColorTheme = useCallback(() => {
+    const next: ColorTheme = colorThemeRef.current === "dark" ? "light" : "dark";
+    dispatch(setColorThemeAction(next));
+    applyThemeInstant(next);
+  }, [dispatch]);
+
+  const setSettingsOpen = useCallback(
+    (open: boolean) => {
+      dispatch(setSettingsOpenAction(open));
+    },
+    [dispatch]
+  );
+
+  return useMemo(
     () => ({
-      username,
-      setUsername,
-      filters,
-      setFilters,
       settings,
       updateSettings,
       resetSettings,
@@ -461,18 +446,8 @@ export function AppProvider({
       settingsOpen,
       setSettingsOpen,
       toggleSidebar,
-      syncState,
-      syncNotice,
-      dismissSyncNotice,
-      triggerSync,
-      cancelSync,
-      refreshTick,
-      bumpRefresh,
     }),
     [
-      username,
-      setUsername,
-      filters,
       settings,
       updateSettings,
       resetSettings,
@@ -481,22 +456,87 @@ export function AppProvider({
       setColorTheme,
       toggleColorTheme,
       settingsOpen,
+      setSettingsOpen,
       toggleSidebar,
+    ]
+  );
+}
+
+export function useFilters() {
+  const dispatch = useAppDispatch();
+  const username = useAppSelector((s) => s.filters.username);
+  const filters = useAppSelector((s) => s.filters.filters);
+  const refreshTick = useAppSelector((s) => s.filters.refreshTick);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+
+  const setUsername = useCallback(
+    (raw: string) => {
+      const clean = parseUsernameInput(raw);
+      if (!clean) return;
+      dispatch(setUsernameAction(clean));
+      dispatch(clearSyncNoticeAction());
+      writeCookie("lichess_coach_username", clean);
+      try {
+        window.localStorage.setItem("lichess_coach_username", clean);
+      } catch {
+        // ignore
+      }
+    },
+    [dispatch]
+  );
+
+  const setFilters = useCallback(
+    (updater: React.SetStateAction<GlobalFilters>) => {
+      const next = typeof updater === "function" ? updater(filtersRef.current) : updater;
+      dispatch(setFiltersAction(next));
+    },
+    [dispatch]
+  );
+
+  const bumpRefresh = useCallback(() => {
+    dispatch(bumpRefreshAction());
+  }, [dispatch]);
+
+  return useMemo(
+    () => ({
+      username,
+      setUsername,
+      filters,
+      setFilters,
+      refreshTick,
+      bumpRefresh,
+    }),
+    [username, setUsername, filters, setFilters, refreshTick, bumpRefresh]
+  );
+}
+
+export function useSync() {
+  const dispatch = useAppDispatch();
+  const syncState = useAppSelector((s) => s.sync.syncState);
+  const syncNotice = useAppSelector((s) => s.sync.syncNotice);
+  const actions = useContext(SyncActionsContext);
+  if (!actions) throw new Error("useSync must be used within AppProvider");
+
+  const dismissSyncNotice = useCallback(() => {
+    dispatch(clearSyncNoticeAction());
+  }, [dispatch]);
+
+  return useMemo(
+    () => ({
       syncState,
       syncNotice,
       dismissSyncNotice,
-      triggerSync,
-      cancelSync,
-      refreshTick,
-      bumpRefresh,
-    ]
+      triggerSync: actions.triggerSync,
+      cancelSync: actions.cancelSync,
+    }),
+    [syncState, syncNotice, dismissSyncNotice, actions.triggerSync, actions.cancelSync]
   );
-
-  return <AppContext.Provider value={contextValue}>{children}</AppContext.Provider>;
 }
 
-export function useApp(): AppContextValue {
-  const ctx = useContext(AppContext);
-  if (!ctx) throw new Error("useApp must be used within AppProvider");
-  return ctx;
+export function useApp() {
+  const s = useSettings();
+  const f = useFilters();
+  const sy = useSync();
+  return useMemo(() => ({ ...s, ...f, ...sy }), [s, f, sy]);
 }

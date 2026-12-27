@@ -1,35 +1,16 @@
-import type { PgQueryable } from "../db/postgres";
-import { escapeLike } from "../security";
-import type { AnalyzedGamePayload, FilterParams, GameRow, PatternType, TradeType } from "./types";
+import type { GameStore, UserCacheData } from "../services/gameStore";
+import type {
+  AnalyzedGamePayload,
+  FilterParams,
+  GameAnalysisResult,
+  GameRow,
+  PatternEvent,
+  PatternType,
+  TradeEvent,
+  TradeType,
+} from "./types";
 
 const START_FEN4 = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
-
-function buildFilterSql(
-  usernameLower: string,
-  filters: FilterParams,
-  tableAlias = "",
-  startIdx = 1
-): { where: string; params: (string | number)[]; nextIdx: number } {
-  const p = tableAlias ? `${tableAlias}.` : "";
-  let idx = startIdx;
-  const clauses: string[] = [`${p}username_lower = $${idx++}`];
-  const params: (string | number)[] = [usernameLower];
-
-  if (filters.speed && filters.speed !== "all") {
-    clauses.push(`${p}speed = $${idx++}`);
-    params.push(filters.speed);
-  }
-  if (filters.color && filters.color !== "all") {
-    clauses.push(`${p}user_color = $${idx++}`);
-    params.push(filters.color);
-  }
-  if (filters.days && filters.days > 0) {
-    const cutoff = Date.now() - filters.days * 86400 * 1000;
-    clauses.push(`${p}created_at >= $${idx++}`);
-    params.push(cutoff);
-  }
-  return { where: clauses.join(" AND "), params, nextIdx: idx };
-}
 
 function round1(n: number | null | undefined): number | null {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return null;
@@ -39,6 +20,13 @@ function round1(n: number | null | undefined): number | null {
 function pct(part: number, total: number): number {
   if (total <= 0) return 0;
   return Math.round((part / total) * 1000) / 10;
+}
+
+function avg(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  let sum = 0;
+  for (const n of nums) sum += n;
+  return sum / nums.length;
 }
 
 export function formatClockPreset(initialSec: number | null | undefined, incSec: number | null | undefined): string {
@@ -99,1610 +87,1439 @@ export const PATTERN_META: Record<
   },
   missed_mate: {
     label: "Missed Checkmates",
-    shortTip: "Scan checks first on every forcing position—especially when the opponent's king is exposed or on the back rank.",
+    shortTip: "Always scan all checks first — even sacrificial ones — before settling for a quiet move.",
     category: "missed_pattern",
   },
   missed_fork: {
-    label: "Missed Forks",
-    shortTip: "Always notice knights/queens eyeing two undefended pieces or the king + a loose piece.",
+    label: "Missed Forks & Double Attacks",
+    shortTip: "Look for loose pieces on the same color or knight-fork geometry with the enemy king/queen.",
     category: "missed_pattern",
   },
   missed_hanging_capture: {
-    label: "Missed Free Pieces",
-    shortTip: "Keep a mental tally of your opponent's undefended pieces every move so tactical captures jump out immediately.",
+    label: "Missed Free Captures",
+    shortTip: "Scan all captures every turn; undefended pieces often appear right after an opponent's tactical oversight.",
     category: "missed_pattern",
   },
   missed_pin_skewer: {
     label: "Missed Pins & Skewers",
-    shortTip: "Check diagonal, rank, and file alignments with the enemy king and queen before choosing quiet moves.",
+    shortTip: "Notice when the opponent's king, queen, or rook align on a file, rank, or diagonal.",
     category: "missed_pattern",
   },
   missed_discovered_attack: {
     label: "Missed Discovered Attacks",
-    shortTip: "When your bishop, rook, or queen sits behind another piece lined up with the enemy king/queen, test moving the front piece with a threat.",
+    shortTip: "When your slider sits behind another piece facing a high-value target, check every tempo move of the blocking piece.",
     category: "missed_pattern",
   },
   missed_simplification: {
-    label: "Missed Simplifications",
-    shortTip: "When ahead by a piece or +2/+3 pawns, trade queens and active pieces to eliminate counterplay and convert cleanly.",
+    label: "Missed Winning Simplifications",
+    shortTip: "When up material, trade queens and active pieces to extinguish counterplay cleanly.",
     category: "missed_pattern",
   },
   missed_back_rank: {
     label: "Missed Back-Rank Tactics",
-    shortTip: "Whenever the enemy king is walled behind 2–3 pawns on the 1st/8th rank, inspect queen/rook checks along the back rank.",
+    shortTip: "Keep an eye on an unguarded 1st/8th rank whenever the opponent's king is boxed in by its own pawns.",
     category: "missed_pattern",
   },
   missed_promotion: {
-    label: "Missed Promotions",
-    shortTip: "Track passed pawns carefully in endgames and calculate pawn races before retreating to defend.",
+    label: "Missed Pawn Promotions",
+    shortTip: "In late middlegames and endgames, calculate pawn races and promotion tactics before passive defense.",
     category: "missed_pattern",
   },
 };
 
 export const LOSS_REASON_LABELS: Record<string, string> = {
-  blunder_throw: "Threw Winning Position",
-  tactical_collapse: "Tactical Blunder",
-  time_flag: "Flagged on Time",
+  blunder_throw: "Single Blunder / Throw",
+  tactical_collapse: "Tactical Collapse",
+  time_flag: "Time Flag (Timeout)",
   time_trouble_blunder: "Time-Trouble Blunder",
-  opening_disaster: "Opening Collapse",
-  endgame_throw: "Endgame Mistake",
-  positional_squeeze: "Positional Outplay",
-  bad_trade: "Losing Trade",
-  other: "Unanalyzed / Other",
+  opening_disaster: "Opening Disaster",
+  endgame_throw: "Endgame Throw",
+  positional_squeeze: "Gradual Positional Outplay",
+  bad_trade: "Damaging Piece Trade",
+  other: "Other / Unanalyzed",
 };
 
 export const TRADE_LABELS: Record<TradeType, string> = {
-  queen_trade: "Queen Trade",
+  queen_trade: "Queen Trades",
   bishop_for_knight: "Bishop → Knight",
   knight_for_bishop: "Knight → Bishop",
-  bishop_for_bishop: "Bishop ↔ Bishop",
-  knight_for_knight: "Knight ↔ Knight",
-  rook_trade: "Rook ↔ Rook",
-  exchange_sacrifice: "Exchange Trade",
-  unequal_trade: "Unequal Trade",
-  missed_simplification: "Missed Simplification",
+  bishop_for_bishop: "Bishop Trades",
+  knight_for_knight: "Knight Trades",
+  rook_trade: "Rook Trades",
+  exchange_sacrifice: "Exchange Sac / Loss",
+  unequal_trade: "Unequal Trades",
+  missed_simplification: "Missed Simplifications",
 };
 
-const ALL_PATTERN_TYPES = Object.keys(PATTERN_META) as PatternType[];
-const ALL_PATTERN_CATEGORIES = ALL_PATTERN_TYPES.map((t) => PATTERN_META[t].category);
-
-interface RatingHistoryRow {
-  id: string;
-  speed: string;
-  created_at: number;
-  user_rating: number;
-  user_rating_diff: number | null;
-  result: string;
-  opponent_name: string;
+function matchesFilters(g: GameRow, filters: FilterParams): boolean {
+  if (filters.speed && filters.speed !== "all" && g.speed !== filters.speed) return false;
+  if (filters.color && filters.color !== "all" && g.user_color !== filters.color) return false;
+  if (typeof filters.since === "number" && filters.since > 0 && g.created_at < filters.since) return false;
+  if (typeof filters.until === "number" && filters.until > 0 && g.created_at > filters.until) return false;
+  if (
+    (!filters.since || filters.since <= 0) &&
+    (!filters.until || filters.until <= 0) &&
+    filters.days &&
+    filters.days > 0
+  ) {
+    const cutoff = Date.now() - filters.days * 86400 * 1000;
+    if (g.created_at < cutoff) return false;
+  }
+  return true;
 }
 
-async function queryRatingHistory(
-  db: PgQueryable,
-  where: string,
-  params: (string | number)[],
-  maxPoints = 180
-): Promise<RatingHistoryRow[]> {
-  const { rows } = await db.query<RatingHistoryRow>(
-    `WITH base AS (
-       SELECT id, speed, created_at, user_rating, user_rating_diff, result, opponent_name,
-              COUNT(*) OVER () AS raw_cnt
-       FROM games
-       WHERE ${where} AND user_rating IS NOT NULL
-     ),
-     daily AS (
-       SELECT DISTINCT ON (
-         CASE WHEN raw_cnt <= 120 THEN id ELSE speed || ':' || (created_at / 86400000)::text END
-       )
-         id, speed, created_at, user_rating, user_rating_diff, result, opponent_name
-       FROM base
-       ORDER BY
-         CASE WHEN raw_cnt <= 120 THEN id ELSE speed || ':' || (created_at / 86400000)::text END,
-         created_at DESC
-     ),
-     numbered AS (
-       SELECT id, speed, created_at, user_rating, user_rating_diff, result, opponent_name,
-              ROW_NUMBER() OVER (ORDER BY created_at ASC) AS rn,
-              COUNT(*) OVER () AS cnt,
-              ROW_NUMBER() OVER (PARTITION BY speed ORDER BY created_at ASC) AS s_first,
-              ROW_NUMBER() OVER (PARTITION BY speed ORDER BY created_at DESC) AS s_last
-       FROM daily
-     )
-     SELECT id, speed, created_at, user_rating, user_rating_diff, result, opponent_name
-     FROM numbered
-     WHERE cnt <= ${maxPoints}
-        OR s_first = 1
-        OR s_last = 1
-        OR ((rn - 1) % CEIL(cnt / ${maxPoints}.0)::int) = 0
-     ORDER BY created_at ASC`,
-    params
-  );
-  return rows;
+function getFilteredResults(user: UserCacheData | null, filters: FilterParams): GameAnalysisResult[] {
+  if (!user) return [];
+  const out: GameAnalysisResult[] = [];
+  for (const res of user.games.values()) {
+    if (matchesFilters(res.game, filters)) {
+      out.push(res);
+    }
+  }
+  out.sort((a, b) => b.game.created_at - a.game.created_at);
+  return out;
 }
 
-export async function getOverview(db: PgQueryable, username: string, filters: FilterParams) {
+function downsampleRatingHistory(results: GameAnalysisResult[], maxPoints = 180) {
+  const rated = results
+    .filter((r) => r.game.user_rating !== null && r.game.rated === 1)
+    .sort((a, b) => a.game.created_at - b.game.created_at);
+
+  if (rated.length === 0) return [];
+
+  // Bucket to latest game per (speed, UTC day)
+  const byDaySpeed = new Map<string, GameRow>();
+  for (const r of rated) {
+    const dayKey = `${r.game.speed}|${Math.floor(r.game.created_at / 86_400_000)}`;
+    byDaySpeed.set(dayKey, r.game);
+  }
+  const daily = Array.from(byDaySpeed.values()).sort((a, b) => a.created_at - b.created_at);
+
+  let selected = daily;
+  if (daily.length > maxPoints) {
+    const bySpeed = new Map<string, GameRow[]>();
+    for (const g of daily) {
+      let arr = bySpeed.get(g.speed);
+      if (!arr) {
+        arr = [];
+        bySpeed.set(g.speed, arr);
+      }
+      arr.push(g);
+    }
+    const perSpeedCap = Math.max(20, Math.floor(maxPoints / Math.max(1, bySpeed.size)));
+    const keep: GameRow[] = [];
+    for (const arr of bySpeed.values()) {
+      if (arr.length <= perSpeedCap) {
+        keep.push(...arr);
+      } else {
+        const step = (arr.length - 1) / (perSpeedCap - 1);
+        const pickedIdx = new Set<number>();
+        for (let i = 0; i < perSpeedCap; i++) {
+          pickedIdx.add(Math.min(arr.length - 1, Math.round(i * step)));
+        }
+        pickedIdx.add(0);
+        pickedIdx.add(arr.length - 1);
+        for (const idx of Array.from(pickedIdx).sort((a, b) => a - b)) {
+          keep.push(arr[idx]);
+        }
+      }
+    }
+    selected = keep.sort((a, b) => a.created_at - b.created_at);
+  }
+
+  return selected.map((g) => ({
+    id: g.id,
+    speed: g.speed,
+    created_at: g.created_at,
+    user_rating: g.user_rating!,
+    user_rating_diff: g.user_rating_diff,
+    result: g.result,
+    opponent_name: g.opponent_name,
+  }));
+}
+
+function toGameSummary(g: GameRow) {
+  return {
+    id: g.id,
+    rated: g.rated,
+    speed: g.speed,
+    perf: g.perf,
+    created_at: g.created_at,
+    status: g.status,
+    user_color: g.user_color,
+    result: g.result,
+    user_rating: g.user_rating,
+    user_rating_diff: g.user_rating_diff,
+    opponent_name: g.opponent_name,
+    opponent_rating: g.opponent_rating,
+    opening_eco: g.opening_eco,
+    opening_name: g.opening_name,
+    clock_initial: g.clock_initial,
+    clock_increment: g.clock_increment,
+    ply_count: g.ply_count,
+    has_analysis: g.has_analysis,
+    user_accuracy: g.user_accuracy,
+    opponent_accuracy: g.opponent_accuracy,
+    user_acpl: g.user_acpl,
+    opening_accuracy: g.opening_accuracy,
+    middlegame_accuracy: g.middlegame_accuracy,
+    endgame_accuracy: g.endgame_accuracy,
+    estimated_rating: g.estimated_rating,
+    inaccuracies: g.inaccuracies,
+    mistakes: g.mistakes,
+    blunders: g.blunders,
+    misses: g.misses,
+    brilliants: g.brilliants,
+    greats: g.greats,
+    books: g.books,
+    bests: g.bests,
+    excellents: g.excellents,
+    goods: g.goods,
+    loss_reason: g.loss_reason,
+    loss_phase: g.loss_phase,
+    turning_point_ply: g.turning_point_ply,
+    max_advantage_cp: g.max_advantage_cp,
+    time_trouble_blunders: g.time_trouble_blunders,
+  };
+}
+
+export async function getOverview(store: GameStore, username: string, filters: FilterParams) {
   const lower = username.toLowerCase();
-  const { where, params } = buildFilterSql(lower, filters);
-  const speedFilter = buildFilterSql(lower, { ...filters, speed: "all" });
-  const isUnfiltered =
-    (!filters.speed || filters.speed === "all") &&
-    (!filters.color || filters.color === "all") &&
-    !(filters.days && filters.days > 0);
+  const user = await store.getUser(lower);
+  const filtered = getFilteredResults(user, filters);
+  const games = filtered.map((r) => r.game);
 
-  const [metaRes, statsRes, ratingSeries, recentGamesRes, insightsRes] = await Promise.all([
-    db.query<{
-      username: string | null;
-      profile_json: Record<string, unknown> | null;
-      last_synced_at: number | null;
-      total_all: number;
-      latest_ratings: { speed: string; user_rating: number }[] | null;
-    }>(
-      `SELECT
-         (SELECT u.username FROM users u WHERE u.username_lower = $1) AS username,
-         (SELECT u.profile_json FROM users u WHERE u.username_lower = $1) AS profile_json,
-         (SELECT u.last_synced_at FROM users u WHERE u.username_lower = $1) AS last_synced_at,
-         (SELECT COUNT(*)::int FROM games g WHERE g.username_lower = $1) AS total_all,
-         ${
-           isUnfiltered
-             ? "NULL::json AS latest_ratings"
-             : `(SELECT json_agg(lr) FROM (
-                  SELECT DISTINCT ON (speed) speed, user_rating
-                  FROM games
-                  WHERE username_lower = $1 AND user_rating IS NOT NULL
-                  ORDER BY speed, created_at DESC
-                ) lr) AS latest_ratings`
-         }`,
-      [lower]
-    ),
-    db.query<{
-      is_total: number;
-      speed: string | null;
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let analyzedCount = 0;
+  const accs: number[] = [];
+  const acpls: number[] = [];
+  const openAccs: number[] = [];
+  const midAccs: number[] = [];
+  const endAccs: number[] = [];
+  let blunders = 0;
+  let mistakes = 0;
+  let inaccuracies = 0;
+  let misses = 0;
+  let brilliants = 0;
+  let greats = 0;
+  let books = 0;
+  let bests = 0;
+  let excellents = 0;
+  let goods = 0;
+  let timeTroubleBlunders = 0;
+  let flagLosses = 0;
+
+  const speedMap = new Map<
+    string,
+    {
       games: number;
       wins: number;
       losses: number;
       draws: number;
-      analyzedCount: number;
-      avgAccuracy: number | null;
-      avgAcpl: number | null;
-      avgOpeningAcc: number | null;
-      avgMiddlegameAcc: number | null;
-      avgEndgameAcc: number | null;
+      accs: number[];
+      acpls: number[];
       blunders: number;
-      mistakes: number;
-      inaccuracies: number;
-      misses: number;
-      brilliants: number;
-      greats: number;
-      books: number;
-      bests: number;
-      excellents: number;
-      goods: number;
-      timeTroubleBlunders: number;
-      timeLossCount: number;
-    }>(
-      `SELECT
-         GROUPING(speed)::int AS is_total,
-         speed,
-         COUNT(*)::int AS games,
-         COALESCE(SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-         COALESCE(SUM(CASE WHEN result = 'loss' THEN 1 ELSE 0 END), 0)::int AS losses,
-         COALESCE(SUM(CASE WHEN result = 'draw' THEN 1 ELSE 0 END), 0)::int AS draws,
-         COALESCE(SUM(CASE WHEN has_analysis >= 1 THEN 1 ELSE 0 END), 0)::int AS "analyzedCount",
-         AVG(CASE WHEN has_analysis >= 1 THEN user_accuracy END) AS "avgAccuracy",
-         AVG(CASE WHEN has_analysis >= 1 THEN user_acpl END) AS "avgAcpl",
-         AVG(CASE WHEN has_analysis >= 1 THEN opening_accuracy END) AS "avgOpeningAcc",
-         AVG(CASE WHEN has_analysis >= 1 THEN middlegame_accuracy END) AS "avgMiddlegameAcc",
-         AVG(CASE WHEN has_analysis >= 1 THEN endgame_accuracy END) AS "avgEndgameAcc",
-         COALESCE(SUM(blunders), 0)::int AS blunders,
-         COALESCE(SUM(mistakes), 0)::int AS mistakes,
-         COALESCE(SUM(inaccuracies), 0)::int AS inaccuracies,
-         COALESCE(SUM(misses), 0)::int AS misses,
-         COALESCE(SUM(brilliants), 0)::int AS brilliants,
-         COALESCE(SUM(greats), 0)::int AS greats,
-         COALESCE(SUM(books), 0)::int AS books,
-         COALESCE(SUM(bests), 0)::int AS bests,
-         COALESCE(SUM(excellents), 0)::int AS excellents,
-         COALESCE(SUM(goods), 0)::int AS goods,
-         COALESCE(SUM(time_trouble_blunders), 0)::int AS "timeTroubleBlunders",
-         COALESCE(SUM(CASE WHEN result = 'loss' AND (status = 'outoftime' OR status = 'timeout') THEN 1 ELSE 0 END), 0)::int AS "timeLossCount"
-       FROM games
-       WHERE ${speedFilter.where}
-       GROUP BY GROUPING SETS ((speed), ())`,
-      speedFilter.params
-    ),
-    queryRatingHistory(db, where, params, 180),
-    db.query(
-      `SELECT id, speed, rated, created_at, status, user_color, result, user_rating, user_rating_diff,
-              opponent_name, opponent_rating, opening_eco, opening_name, ply_count, has_analysis,
-              user_accuracy, opponent_accuracy, user_acpl, estimated_rating, blunders, mistakes, inaccuracies,
-              misses, brilliants, greats, books, bests, excellents, goods, loss_reason, turning_point_ply
-       FROM games WHERE ${where}
-       ORDER BY created_at DESC LIMIT 10`,
-      params
-    ),
-    db.query<{
-      top_mistake: { pattern_type: PatternType; count: number; avgcp: number } | null;
-      worst_opening: {
-        opening_eco: string;
-        opening_name: string;
-        games: number;
-        wins: number;
-        avgeval10: number | null;
-      } | null;
-      worst_trade: { trade_type: TradeType; count: number; badcount: number; avgdelta: number } | null;
-    }>(
-      `SELECT
-         (SELECT row_to_json(tm) FROM (
-            SELECT pattern_type, COUNT(*)::int AS count, AVG(cp_loss) AS avgcp
-            FROM pattern_events
-            WHERE ${where} AND category = 'mistake'
-            GROUP BY pattern_type
-            ORDER BY count DESC LIMIT 1
-          ) tm) AS top_mistake,
-         (SELECT row_to_json(wo) FROM (
-            SELECT opening_eco, MAX(opening_name) AS opening_name, COUNT(*)::int AS games,
-                   COALESCE(SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-                   AVG(CASE WHEN has_analysis >= 1 THEN eval_at_move10_cp END) AS avgeval10
-            FROM games
-            WHERE ${where} AND opening_name IS NOT NULL AND opening_eco IS NOT NULL
-            GROUP BY opening_eco
-            HAVING COUNT(*) >= 4
-            ORDER BY (SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END)::double precision / COUNT(*)) ASC, COUNT(*) DESC
-            LIMIT 1
-          ) wo) AS worst_opening,
-         (SELECT row_to_json(wt) FROM (
-            SELECT trade_type, COUNT(*)::int AS count,
-                   COALESCE(SUM(CASE WHEN quality IN ('bad','blunder') THEN 1 ELSE 0 END), 0)::int AS badcount,
-                   AVG(eval_delta_cp) AS avgdelta
-            FROM trade_events
-            WHERE ${where} AND initiator = 'user' AND trade_type != 'missed_simplification'
-            GROUP BY trade_type
-            HAVING COUNT(*) >= 5
-            ORDER BY AVG(eval_delta_cp) ASC LIMIT 1
-          ) wt) AS worst_trade`,
-      params
-    ),
-  ]);
-
-  const meta = metaRes.rows[0];
-  const profile = (meta?.profile_json as Record<string, unknown> | null) ?? null;
-  const totalGamesAll = meta?.total_all ?? 0;
-
-  const bySpeedRows = statsRes.rows.filter((r) => r.is_total === 0 && r.speed !== null);
-  const summaryRow =
-    filters.speed && filters.speed !== "all"
-      ? bySpeedRows.find((r) => r.speed === filters.speed)
-      : statsRes.rows.find((r) => r.is_total === 1);
-
-  const latestRatingMap: Record<string, number> = {};
-  if (isUnfiltered) {
-    // ratingSeries is ordered chronologically and always includes each speed's latest point (s_last = 1)
-    for (const r of ratingSeries) {
-      latestRatingMap[r.speed] = r.user_rating;
+      flags: number;
+      latestRating: number | null;
+      latestAt: number;
     }
-  } else if (meta?.latest_ratings) {
-    for (const r of meta.latest_ratings) {
-      latestRatingMap[r.speed] = r.user_rating;
+  >();
+
+  for (const g of games) {
+    if (g.result === "win") wins++;
+    else if (g.result === "loss") {
+      losses++;
+      if (g.status === "outoftime") flagLosses++;
+    } else draws++;
+
+    if (g.has_analysis >= 1) {
+      analyzedCount++;
+      if (g.user_accuracy !== null) accs.push(g.user_accuracy);
+      if (g.user_acpl !== null) acpls.push(g.user_acpl);
+      if (g.opening_accuracy !== null) openAccs.push(g.opening_accuracy);
+      if (g.middlegame_accuracy !== null) midAccs.push(g.middlegame_accuracy);
+      if (g.endgame_accuracy !== null) endAccs.push(g.endgame_accuracy);
+      blunders += g.blunders;
+      mistakes += g.mistakes;
+      inaccuracies += g.inaccuracies;
+      misses += g.misses;
+      brilliants += g.brilliants;
+      greats += g.greats;
+      books += g.books;
+      bests += g.bests;
+      excellents += g.excellents;
+      goods += g.goods;
+      timeTroubleBlunders += g.time_trouble_blunders;
+    }
+
+    let sp = speedMap.get(g.speed);
+    if (!sp) {
+      sp = {
+        games: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        accs: [],
+        acpls: [],
+        blunders: 0,
+        flags: 0,
+        latestRating: null,
+        latestAt: -1,
+      };
+      speedMap.set(g.speed, sp);
+    }
+    sp.games++;
+    if (g.result === "win") sp.wins++;
+    else if (g.result === "loss") {
+      sp.losses++;
+      if (g.status === "outoftime") sp.flags++;
+    } else sp.draws++;
+    if (g.has_analysis >= 1) {
+      if (g.user_accuracy !== null) sp.accs.push(g.user_accuracy);
+      if (g.user_acpl !== null) sp.acpls.push(g.user_acpl);
+      sp.blunders += g.blunders;
+    }
+    if (g.user_rating !== null && g.created_at > sp.latestAt) {
+      sp.latestAt = g.created_at;
+      sp.latestRating = g.user_rating;
     }
   }
 
-  const total = Number(summaryRow?.games ?? 0);
-  const analyzedCount = Number(summaryRow?.analyzedCount ?? 0);
-  const insights: {
+  const bySpeed = Array.from(speedMap.entries())
+    .sort((a, b) => b[1].games - a[1].games)
+    .map(([speed, sp]) => ({
+      speed,
+      games: sp.games,
+      wins: sp.wins,
+      losses: sp.losses,
+      draws: sp.draws,
+      winRate: pct(sp.wins, sp.games),
+      currentRating: sp.latestRating,
+      avgAccuracy: round1(avg(sp.accs)),
+      avgAcpl: round1(avg(sp.acpls)),
+      blunders: sp.blunders,
+      flags: sp.flags,
+    }));
+
+  // Insights
+  const insights: Array<{
     id: string;
     title: string;
     stat: string;
     description: string;
     href: string;
     tone: "danger" | "warning" | "info" | "success";
-  }[] = [];
+  }> = [];
 
-  const totalLosses = Number(summaryRow?.losses ?? 0);
-  const timeLossCount = Number(summaryRow?.timeLossCount ?? 0);
-  if (totalLosses > 0 && timeLossCount > 0) {
-    const flagPct = pct(timeLossCount, totalLosses);
-    insights.push({
-      id: "time-losses",
-      title: flagPct >= 30 ? "Clock Management Is Costing You Games" : "Losses on Time",
-      stat: `${flagPct}% of losses`,
-      description: `${timeLossCount} of your ${totalLosses} losses ended by flagging or timeout (plus ${summaryRow?.timeTroubleBlunders ?? 0} time-trouble blunders).`,
-      href: "/losses?reason=time_flag",
-      tone: flagPct >= 30 ? "danger" : "warning",
-    });
+  // Top mistake pattern
+  const mistakeCounts = new Map<PatternType, number>();
+  for (const r of filtered) {
+    for (const p of r.patternEvents) {
+      if (p.category === "mistake") {
+        mistakeCounts.set(p.pattern_type, (mistakeCounts.get(p.pattern_type) ?? 0) + 1);
+      }
+    }
   }
-
-  const insightRow = insightsRes.rows[0];
-  const topMistake = insightRow?.top_mistake ?? null;
-  if (topMistake) {
-    const metaInfo = PATTERN_META[topMistake.pattern_type];
+  const topMistake = Array.from(mistakeCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+  if (topMistake && topMistake[1] >= 2) {
+    const meta = PATTERN_META[topMistake[0]];
     insights.push({
-      id: "top-mistake",
-      title: `Top Leak: ${metaInfo?.label ?? topMistake.pattern_type}`,
-      stat: `${topMistake.count} occurrences`,
-      description: `Avg loss ${(topMistake.avgcp / 100).toFixed(1)} pawns (${analyzedCount > 0 ? ((topMistake.count / analyzedCount) * 10).toFixed(1) : "0"} per 10 analyzed games). ${metaInfo?.shortTip ?? ""}`,
-      href: `/patterns?tab=mistakes&type=${topMistake.pattern_type}`,
+      id: "top_mistake",
+      title: `Top Recurring Leak: ${meta?.label ?? topMistake[0]}`,
+      stat: `${topMistake[1]} times`,
+      description: meta?.shortTip ?? "Review these positions in the Patterns tab.",
+      href: `/patterns?type=${topMistake[0]}`,
       tone: "danger",
     });
   }
 
-  const worstOpening = insightRow?.worst_opening ?? null;
-  if (worstOpening) {
-    insights.push({
-      id: "worst-opening",
-      title: `Fix Opening: ${worstOpening.opening_name.split(":")[0]}`,
-      stat: `${pct(worstOpening.wins, worstOpening.games)}% winrate`,
-      description: `${worstOpening.wins}W in ${worstOpening.games} games (${worstOpening.opening_eco})${worstOpening.avgeval10 !== null ? `, avg eval ${(worstOpening.avgeval10 / 100).toFixed(1)} at move 10` : ""}.`,
-      href: `/openings?eco=${encodeURIComponent(worstOpening.opening_eco)}`,
-      tone: "warning",
-    });
-  }
-
-  const worstTrade = insightRow?.worst_trade ?? null;
-  if (worstTrade) {
-    insights.push({
-      id: "worst-trade",
-      title: `Trade Strategy: ${TRADE_LABELS[worstTrade.trade_type] ?? worstTrade.trade_type}`,
-      stat: `${(worstTrade.avgdelta / 100).toFixed(2)} avg eval`,
-      description: `${worstTrade.badcount} of ${worstTrade.count} ${TRADE_LABELS[worstTrade.trade_type].toLowerCase()}s you initiated hurt your position.`,
-      href: `/trades?type=${worstTrade.trade_type}`,
-      tone: worstTrade.avgdelta < -60 ? "danger" : "info",
-    });
-  }
-
-  const profilePerfs = (profile?.perfs as Record<string, { rating?: number }> | undefined) ?? undefined;
-
-  return {
-    username: meta?.username ?? username,
-    totalSyncedGames: totalGamesAll,
-    lastSyncedAt: meta?.last_synced_at ?? null,
-    profile,
-    perfs: {},
-    summary: {
-      total,
-      wins: Number(summaryRow?.wins ?? 0),
-      losses: totalLosses,
-      draws: Number(summaryRow?.draws ?? 0),
-      winRate: pct(Number(summaryRow?.wins ?? 0), total),
-      analyzedCount,
-      avgAccuracy: round1(summaryRow?.avgAccuracy),
-      avgAcpl: round1(summaryRow?.avgAcpl),
-      avgOpeningAcc: round1(summaryRow?.avgOpeningAcc),
-      avgMiddlegameAcc: round1(summaryRow?.avgMiddlegameAcc),
-      avgEndgameAcc: round1(summaryRow?.avgEndgameAcc),
-      blunders: Number(summaryRow?.blunders ?? 0),
-      mistakes: Number(summaryRow?.mistakes ?? 0),
-      inaccuracies: Number(summaryRow?.inaccuracies ?? 0),
-      misses: Number(summaryRow?.misses ?? 0),
-      brilliants: Number(summaryRow?.brilliants ?? 0),
-      greats: Number(summaryRow?.greats ?? 0),
-      books: Number(summaryRow?.books ?? 0),
-      bests: Number(summaryRow?.bests ?? 0),
-      excellents: Number(summaryRow?.excellents ?? 0),
-      goods: Number(summaryRow?.goods ?? 0),
-      timeTroubleBlunders: Number(summaryRow?.timeTroubleBlunders ?? 0),
-    },
-    bySpeed: bySpeedRows.map((s) => ({
-      speed: String(s.speed),
-      games: Number(s.games ?? 0),
-      wins: Number(s.wins ?? 0),
-      losses: Number(s.losses ?? 0),
-      draws: Number(s.draws ?? 0),
-      blunders: Number(s.blunders ?? 0),
-      flags: Number(s.timeLossCount ?? 0),
-      currentRating: latestRatingMap[String(s.speed)] ?? profilePerfs?.[String(s.speed)]?.rating ?? null,
-      winRate: pct(Number(s.wins ?? 0), Number(s.games ?? 0)),
-      avgAccuracy: round1(s.avgAccuracy),
-      avgAcpl: round1(s.avgAcpl),
-    })),
-    ratingHistory: ratingSeries,
-    insights: insights.slice(0, 4),
-    recentGames: recentGamesRes.rows,
-  };
-}
-
-export async function getTimeControlReports(db: PgQueryable, username: string, filters: FilterParams) {
-  const lower = username.toLowerCase();
-  const { where, params } = buildFilterSql(lower, filters);
-  const allSpeedFilter = buildFilterSql(lower, { ...filters, speed: "all" });
-
-  const [comparisonRes, metaAndExtremesRes, breakdownsRes, tiltRes, ratingHistory] = await Promise.all([
-    db.query<Record<string, unknown>>(
-      `SELECT
-        speed,
-        COUNT(*)::int AS games,
-        COALESCE(SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-        COALESCE(SUM(CASE WHEN result = 'loss' THEN 1 ELSE 0 END), 0)::int AS losses,
-        COALESCE(SUM(CASE WHEN result = 'draw' THEN 1 ELSE 0 END), 0)::int AS draws,
-        COALESCE(SUM(CASE WHEN has_analysis >= 1 THEN 1 ELSE 0 END), 0)::int AS "analyzedCount",
-        AVG(CASE WHEN has_analysis >= 1 THEN user_accuracy END) AS "avgAccuracy",
-        AVG(CASE WHEN has_analysis >= 1 THEN user_acpl END) AS "avgAcpl",
-        AVG(CASE WHEN has_analysis >= 1 THEN opening_accuracy END) AS "openingAcc",
-        AVG(CASE WHEN has_analysis >= 1 THEN middlegame_accuracy END) AS "middlegameAcc",
-        AVG(CASE WHEN has_analysis >= 1 THEN endgame_accuracy END) AS "endgameAcc",
-        AVG(CASE WHEN has_analysis >= 1 THEN blunders END) AS "blundersPerGame",
-        AVG(CASE WHEN has_analysis >= 1 THEN mistakes END) AS "mistakesPerGame",
-        COALESCE(SUM(time_trouble_blunders), 0)::int AS "timeTroubleBlunders",
-        COALESCE(SUM(CASE WHEN result = 'loss' AND (status = 'outoftime' OR status = 'timeout') THEN 1 ELSE 0 END), 0)::int AS "flaggedLosses",
-        COALESCE(SUM(CASE WHEN result = 'win' AND (status = 'outoftime' OR status = 'timeout') THEN 1 ELSE 0 END), 0)::int AS "flaggedWins",
-        COALESCE(SUM(CASE WHEN result = 'loss' AND status = 'mate' THEN 1 ELSE 0 END), 0)::int AS "matedLosses",
-        COALESCE(SUM(CASE WHEN result = 'loss' AND status = 'resign' THEN 1 ELSE 0 END), 0)::int AS "resignedLosses"
-      FROM games
-      WHERE ${allSpeedFilter.where}
-      GROUP BY speed
-      ORDER BY games DESC`,
-      allSpeedFilter.params
-    ),
-    db.query<{
-      perfs_json: Record<string, Record<string, unknown>> | null;
-      extremes: {
-        speed: string;
-        id: string;
-        user_rating: number;
-        created_at: number;
-        is_peak: boolean;
-        is_low: boolean;
-      }[] | null;
-    }>(
-      `SELECT
-         (SELECT perfs_json FROM users WHERE username_lower = $1) AS perfs_json,
-         (SELECT json_agg(ex) FROM (
-            SELECT speed, id, user_rating, created_at, (rn_peak = 1) AS is_peak, (rn_low = 1) AS is_low
-            FROM (
-              SELECT speed, id, user_rating, created_at,
-                     ROW_NUMBER() OVER (PARTITION BY speed ORDER BY user_rating DESC, created_at DESC) AS rn_peak,
-                     ROW_NUMBER() OVER (PARTITION BY speed ORDER BY user_rating ASC, created_at DESC) AS rn_low
-              FROM games
-              WHERE ${allSpeedFilter.where} AND user_rating IS NOT NULL
-            ) ranked
-            WHERE rn_peak = 1 OR rn_low = 1
-          ) ex) AS extremes`,
-      allSpeedFilter.params
-    ),
-    db.query<{
-      grp_id: number;
-      user_color: string | null;
-      status: string | null;
-      clock_initial: number | null;
-      clock_increment: number | null;
-      hr: number | null;
-      games: number;
-      wins: number;
-      losses: number;
-      draws: number;
-      acc_sum: number | null;
-      acc_n: number;
-      flags: number;
-      tt_blunders: number;
-    }>(
-      `SELECT
-         GROUPING(user_color, status, clock_initial, hr)::int AS grp_id,
-         user_color,
-         status,
-         clock_initial,
-         clock_increment,
-         hr,
-         COUNT(*)::int AS games,
-         COUNT(*) FILTER (WHERE result = 'win')::int AS wins,
-         COUNT(*) FILTER (WHERE result = 'loss')::int AS losses,
-         COUNT(*) FILTER (WHERE result = 'draw')::int AS draws,
-         SUM(user_accuracy) FILTER (WHERE has_analysis >= 1 AND user_accuracy IS NOT NULL) AS acc_sum,
-         COUNT(*) FILTER (WHERE has_analysis >= 1 AND user_accuracy IS NOT NULL)::int AS acc_n,
-         COUNT(*) FILTER (WHERE result = 'loss' AND (status = 'outoftime' OR status = 'timeout'))::int AS flags,
-         COALESCE(SUM(time_trouble_blunders), 0)::int AS tt_blunders
-       FROM (
-         SELECT user_color, status, clock_initial, clock_increment, result, has_analysis,
-                user_accuracy, time_trouble_blunders,
-                EXTRACT(HOUR FROM to_timestamp(created_at / 1000.0) AT TIME ZONE 'UTC')::int AS hr
-         FROM games
-         WHERE ${where}
-       ) sub
-       GROUP BY GROUPING SETS ((user_color), (status), (clock_initial, clock_increment), (hr))`,
-      params
-    ),
-    db.query<{
-      max_win_streak: number;
-      max_loss_streak: number;
-      after_win_games: number;
-      after_win_wins: number;
-      after_loss_games: number;
-      after_loss_wins: number;
-      first_loss_games: number;
-      first_loss_wins: number;
-      second_plus_games: number;
-      second_plus_wins: number;
-    }>(
-      `WITH ordered AS (
-         SELECT result, created_at,
-                ROW_NUMBER() OVER (ORDER BY created_at ASC) AS rn,
-                LAG(result) OVER (ORDER BY created_at ASC) AS prev_res,
-                LAG(created_at) OVER (ORDER BY created_at ASC) AS prev_at
-         FROM games
-         WHERE ${where}
-       ),
-       islands AS (
-         SELECT result, created_at, rn, prev_res, prev_at,
-                SUM(CASE WHEN result IS DISTINCT FROM prev_res THEN 1 ELSE 0 END) OVER (ORDER BY rn) AS grp
-         FROM ordered
-       ),
-       streaked AS (
-         SELECT result, created_at, rn, prev_res, prev_at,
-                ROW_NUMBER() OVER (PARTITION BY grp ORDER BY rn) AS streak_len
-         FROM islands
-       ),
-       with_prev_streak AS (
-         SELECT result, created_at, prev_res, prev_at, streak_len,
-                LAG(streak_len) OVER (ORDER BY rn) AS prev_streak
-         FROM streaked
-       )
-       SELECT
-         COALESCE(MAX(streak_len) FILTER (WHERE result = 'win'), 0)::int AS max_win_streak,
-         COALESCE(MAX(streak_len) FILTER (WHERE result = 'loss'), 0)::int AS max_loss_streak,
-         COUNT(*) FILTER (WHERE prev_res = 'win' AND created_at - prev_at <= 1800000)::int AS after_win_games,
-         COUNT(*) FILTER (WHERE prev_res = 'win' AND created_at - prev_at <= 1800000 AND result = 'win')::int AS after_win_wins,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND created_at - prev_at <= 1800000)::int AS after_loss_games,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND created_at - prev_at <= 1800000 AND result = 'win')::int AS after_loss_wins,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND prev_streak = 1 AND created_at - prev_at <= 1800000)::int AS first_loss_games,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND prev_streak = 1 AND created_at - prev_at <= 1800000 AND result = 'win')::int AS first_loss_wins,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND prev_streak >= 2 AND created_at - prev_at <= 1800000)::int AS second_plus_games,
-         COUNT(*) FILTER (WHERE prev_res = 'loss' AND prev_streak >= 2 AND created_at - prev_at <= 1800000 AND result = 'win')::int AS second_plus_wins
-       FROM with_prev_streak`,
-      params
-    ),
-    queryRatingHistory(db, where, params, 180),
-  ]);
-
-  const metaRow = metaAndExtremesRes.rows[0];
-  const perfs = metaRow?.perfs_json ?? {};
-  const peakMap = new Map<string, { id: string; user_rating: number; created_at: number }>();
-  const lowMap = new Map<string, { id: string; user_rating: number; created_at: number }>();
-  for (const ex of metaRow?.extremes ?? []) {
-    const point = { id: ex.id, user_rating: ex.user_rating, created_at: ex.created_at };
-    if (ex.is_peak) peakMap.set(ex.speed, point);
-    if (ex.is_low) lowMap.set(ex.speed, point);
-  }
-
-  const comparison = comparisonRes.rows.map((r) => {
-    const games = Number(r.games ?? 0);
-    const losses = Number(r.losses ?? 0);
-    const speed = String(r.speed);
-    const perfObj = perfs?.[speed] as { percentile?: number; rank?: number } | undefined;
-
-    return {
-      speed,
-      games,
-      wins: Number(r.wins ?? 0),
-      losses,
-      draws: Number(r.draws ?? 0),
-      winRate: pct(Number(r.wins ?? 0), games),
-      analyzedCount: Number(r.analyzedCount ?? 0),
-      avgAccuracy: round1(r.avgAccuracy as number | null),
-      avgAcpl: round1(r.avgAcpl as number | null),
-      openingAcc: round1(r.openingAcc as number | null),
-      middlegameAcc: round1(r.middlegameAcc as number | null),
-      endgameAcc: round1(r.endgameAcc as number | null),
-      blundersPerGame: round1(r.blundersPerGame as number | null),
-      mistakesPerGame: round1(r.mistakesPerGame as number | null),
-      timeTroubleBlunders: Number(r.timeTroubleBlunders ?? 0),
-      flaggedLosses: Number(r.flaggedLosses ?? 0),
-      flagLossRate: pct(Number(r.flaggedLosses ?? 0), losses),
-      flaggedWins: Number(r.flaggedWins ?? 0),
-      matedLosses: Number(r.matedLosses ?? 0),
-      resignedLosses: Number(r.resignedLosses ?? 0),
-      peakGame: peakMap.get(speed) ?? null,
-      lowGame: lowMap.get(speed) ?? null,
-      percentile: perfObj?.percentile ?? null,
-      rank: perfObj?.rank ?? null,
-    };
-  });
-
-  const colorSplit = {
-    white: { games: 0, wins: 0, losses: 0, draws: 0, accSum: 0, accN: 0 },
-    black: { games: 0, wins: 0, losses: 0, draws: 0, accSum: 0, accN: 0 },
-  };
-  const terminations: { status: string; wins: number; losses: number; draws: number; total: number }[] = [];
-  const presetMap = new Map<
-    string,
-    { label: string; games: number; wins: number; losses: number; draws: number; flags: number; ttBlunders: number }
-  >();
-  const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, games: 0, wins: 0, losses: 0, draws: 0 }));
-
-  for (const row of breakdownsRes.rows) {
-    if (row.grp_id === 7 && row.user_color) {
-      const cs = row.user_color === "white" ? colorSplit.white : colorSplit.black;
-      cs.games = row.games;
-      cs.wins = row.wins;
-      cs.losses = row.losses;
-      cs.draws = row.draws;
-      cs.accSum = row.acc_sum ?? 0;
-      cs.accN = row.acc_n;
-    } else if (row.grp_id === 11 && row.status) {
-      terminations.push({
-        status: row.status,
-        wins: row.wins,
-        losses: row.losses,
-        draws: row.draws,
-        total: row.games,
+  // Flag rate
+  if (losses >= 5 && flagLosses > 0) {
+    const flagRate = pct(flagLosses, losses);
+    if (flagRate >= 15) {
+      insights.push({
+        id: "flag_rate",
+        title: "Time-Management Pressure",
+        stat: `${flagRate}% of losses`,
+        description: `${flagLosses} of your ${losses} losses ended on time. Play faster in moves 1–10 and simplify when ahead.`,
+        href: "/losses?reason=time_flag",
+        tone: "warning",
       });
-    } else if (row.grp_id === 13) {
-      const label = formatClockPreset(row.clock_initial, row.clock_increment);
-      const existing = presetMap.get(label);
-      if (existing) {
-        existing.games += row.games;
-        existing.wins += row.wins;
-        existing.losses += row.losses;
-        existing.draws += row.draws;
-        existing.flags += row.flags;
-        existing.ttBlunders += row.tt_blunders;
-      } else {
-        presetMap.set(label, {
-          label,
-          games: row.games,
-          wins: row.wins,
-          losses: row.losses,
-          draws: row.draws,
-          flags: row.flags,
-          ttBlunders: row.tt_blunders,
-        });
-      }
-    } else if (row.grp_id === 14 && row.hr !== null && row.hr >= 0 && row.hr < 24) {
-      hourly[row.hr] = {
-        hour: row.hr,
-        games: row.games,
-        wins: row.wins,
-        losses: row.losses,
-        draws: row.draws,
-      };
     }
   }
 
-  const tilt = tiltRes.rows[0] ?? {
-    max_win_streak: 0,
-    max_loss_streak: 0,
-    after_win_games: 0,
-    after_win_wins: 0,
-    after_loss_games: 0,
-    after_loss_wins: 0,
-    first_loss_games: 0,
-    first_loss_wins: 0,
-    second_plus_games: 0,
-    second_plus_wins: 0,
+  // Weakest phase
+  const phases = [
+    { name: "Opening", val: round1(avg(openAccs)) },
+    { name: "Middlegame", val: round1(avg(midAccs)) },
+    { name: "Endgame", val: round1(avg(endAccs)) },
+  ].filter((p): p is { name: string; val: number } => p.val !== null);
+  if (phases.length >= 2) {
+    phases.sort((a, b) => a.val - b.val);
+    const weakest = phases[0];
+    const strongest = phases[phases.length - 1];
+    if (strongest.val - weakest.val >= 4) {
+      insights.push({
+        id: "weakest_phase",
+        title: `Focus Area: ${weakest.name} Accuracy`,
+        stat: `${weakest.val}% avg`,
+        description: `Your ${weakest.name.toLowerCase()} (${weakest.val}%) trails your ${strongest.name.toLowerCase()} (${strongest.val}%).`,
+        href: weakest.name === "Opening" ? "/openings" : "/losses",
+        tone: "info",
+      });
+    }
+  }
+
+  // Strongest speed
+  const eligibleSpeeds = bySpeed.filter((s) => s.games >= 3).sort((a, b) => b.winRate - a.winRate);
+  if (eligibleSpeeds.length > 0 && insights.length < 4) {
+    const bestSp = eligibleSpeeds[0];
+    insights.push({
+      id: "best_speed",
+      title: `Strongest Time Control: ${bestSp.speed}`,
+      stat: `${bestSp.winRate}% win rate`,
+      description: `${bestSp.wins}W–${bestSp.losses}L–${bestSp.draws}D across ${bestSp.games} games.`,
+      href: `/reports?speed=${bestSp.speed}`,
+      tone: "success",
+    });
+  }
+
+  const profile = user?.profile ?? null;
+  const slimProfile = profile
+    ? {
+        id: String(profile.id ?? lower),
+        username: String(profile.username ?? user?.username ?? username),
+        flair: profile.flair as string | undefined,
+        createdAt: profile.createdAt as number | undefined,
+        seenAt: profile.seenAt as number | undefined,
+        url: profile.url as string | undefined,
+        profile: profile.profile as { flag?: string; location?: string; bio?: string } | undefined,
+        playTime: profile.playTime as { total?: number; tv?: number } | undefined,
+        perfs: profile.perfs as Record<string, { games: number; rating: number; rd: number; prog: number; prov?: boolean }> | undefined,
+        count: profile.count as { all: number; rated: number; win: number; loss: number; draw: number } | undefined,
+      }
+    : null;
+
+  return {
+    username: user?.username ?? username,
+    totalSyncedGames: user?.games.size ?? 0,
+    lastSyncedAt: user?.lastSyncedAt ?? null,
+    fullAnalyzed: user?.fullAnalyzed ?? false,
+    hasMoreOnLichess: user?.hasMoreOnLichess ?? true,
+    profile: slimProfile,
+    perfs: user?.perfs ?? {},
+    summary: {
+      total: games.length,
+      wins,
+      losses,
+      draws,
+      winRate: pct(wins, games.length),
+      analyzedCount,
+      avgAccuracy: round1(avg(accs)),
+      avgAcpl: round1(avg(acpls)),
+      avgOpeningAcc: round1(avg(openAccs)),
+      avgMiddlegameAcc: round1(avg(midAccs)),
+      avgEndgameAcc: round1(avg(endAccs)),
+      blunders,
+      mistakes,
+      inaccuracies,
+      misses,
+      brilliants,
+      greats,
+      books,
+      bests,
+      excellents,
+      goods,
+      timeTroubleBlunders,
+    },
+    bySpeed,
+    ratingHistory: downsampleRatingHistory(filtered, 180),
+    insights: insights.slice(0, 4),
+    recentGames: games.slice(0, 12).map(toGameSummary),
   };
+}
+
+export async function getTimeControlReports(store: GameStore, username: string, filters: FilterParams) {
+  const lower = username.toLowerCase();
+  const user = await store.getUser(lower);
+  const filtered = getFilteredResults(user, filters);
+  const games = filtered.map((r) => r.game);
+  const perfs = (user?.perfs ?? {}) as Record<string, { percentile?: number; rank?: number }>;
+
+  const speedBuckets = new Map<string, GameRow[]>();
+  const presetMap = new Map<
+    string,
+    { games: number; wins: number; losses: number; draws: number; flags: number; ttBlunders: number }
+  >();
+  const termMap = new Map<string, { wins: number; losses: number; draws: number; total: number }>();
+  const hourMap = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    games: 0,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    winRate: 0,
+  }));
+
+  const colorStats = {
+    white: { games: 0, wins: 0, losses: 0, draws: 0, accs: [] as number[] },
+    black: { games: 0, wins: 0, losses: 0, draws: 0, accs: [] as number[] },
+  };
+
+  for (const g of games) {
+    let spArr = speedBuckets.get(g.speed);
+    if (!spArr) {
+      spArr = [];
+      speedBuckets.set(g.speed, spArr);
+    }
+    spArr.push(g);
+
+    const cs = g.user_color === "white" ? colorStats.white : colorStats.black;
+    cs.games++;
+    if (g.result === "win") cs.wins++;
+    else if (g.result === "loss") cs.losses++;
+    else cs.draws++;
+    if (g.has_analysis >= 1 && g.user_accuracy !== null) cs.accs.push(g.user_accuracy);
+
+    const t = termMap.get(g.status) ?? { wins: 0, losses: 0, draws: 0, total: 0 };
+    t.total++;
+    if (g.result === "win") t.wins++;
+    else if (g.result === "loss") t.losses++;
+    else t.draws++;
+    termMap.set(g.status, t);
+
+    const preset = formatClockPreset(g.clock_initial, g.clock_increment);
+    const pr = presetMap.get(preset) ?? { games: 0, wins: 0, losses: 0, draws: 0, flags: 0, ttBlunders: 0 };
+    pr.games++;
+    if (g.result === "win") pr.wins++;
+    else if (g.result === "loss") {
+      pr.losses++;
+      if (g.status === "outoftime") pr.flags++;
+    } else pr.draws++;
+    pr.ttBlunders += g.time_trouble_blunders;
+    presetMap.set(preset, pr);
+
+    const hr = new Date(g.created_at).getUTCHours();
+    const hb = hourMap[hr];
+    if (hb) {
+      hb.games++;
+      if (g.result === "win") hb.wins++;
+      else if (g.result === "loss") hb.losses++;
+      else hb.draws++;
+    }
+  }
+
+  for (const hb of hourMap) {
+    hb.winRate = pct(hb.wins, hb.games);
+  }
+
+  const comparison = Array.from(speedBuckets.entries())
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([speed, arr]) => {
+      let wins = 0;
+      let losses = 0;
+      let draws = 0;
+      let analyzedCount = 0;
+      let blunders = 0;
+      let mistakes = 0;
+      let ttBlunders = 0;
+      let flaggedLosses = 0;
+      let flaggedWins = 0;
+      let matedLosses = 0;
+      let resignedLosses = 0;
+      const accs: number[] = [];
+      const acpls: number[] = [];
+      const openAccs: number[] = [];
+      const midAccs: number[] = [];
+      const endAccs: number[] = [];
+      let peakGame: { id: string; user_rating: number; created_at: number } | null = null;
+      let lowGame: { id: string; user_rating: number; created_at: number } | null = null;
+
+      for (const g of arr) {
+        if (g.result === "win") {
+          wins++;
+          if (g.status === "outoftime") flaggedWins++;
+        } else if (g.result === "loss") {
+          losses++;
+          if (g.status === "outoftime") flaggedLosses++;
+          else if (g.status === "mate") matedLosses++;
+          else if (g.status === "resign") resignedLosses++;
+        } else {
+          draws++;
+        }
+        if (g.has_analysis >= 1) {
+          analyzedCount++;
+          if (g.user_accuracy !== null) accs.push(g.user_accuracy);
+          if (g.user_acpl !== null) acpls.push(g.user_acpl);
+          if (g.opening_accuracy !== null) openAccs.push(g.opening_accuracy);
+          if (g.middlegame_accuracy !== null) midAccs.push(g.middlegame_accuracy);
+          if (g.endgame_accuracy !== null) endAccs.push(g.endgame_accuracy);
+          blunders += g.blunders;
+          mistakes += g.mistakes;
+          ttBlunders += g.time_trouble_blunders;
+        }
+        if (g.user_rating !== null && g.rated === 1) {
+          if (!peakGame || g.user_rating > peakGame.user_rating) {
+            peakGame = { id: g.id, user_rating: g.user_rating, created_at: g.created_at };
+          }
+          if (!lowGame || g.user_rating < lowGame.user_rating) {
+            lowGame = { id: g.id, user_rating: g.user_rating, created_at: g.created_at };
+          }
+        }
+      }
+
+      const perfMeta = perfs[speed];
+      return {
+        speed,
+        games: arr.length,
+        wins,
+        losses,
+        draws,
+        winRate: pct(wins, arr.length),
+        analyzedCount,
+        avgAccuracy: round1(avg(accs)),
+        avgAcpl: round1(avg(acpls)),
+        openingAcc: round1(avg(openAccs)),
+        middlegameAcc: round1(avg(midAccs)),
+        endgameAcc: round1(avg(endAccs)),
+        blundersPerGame: analyzedCount > 0 ? round1(blunders / analyzedCount) : null,
+        mistakesPerGame: analyzedCount > 0 ? round1(mistakes / analyzedCount) : null,
+        timeTroubleBlunders: ttBlunders,
+        flaggedLosses,
+        flagLossRate: pct(flaggedLosses, losses),
+        flaggedWins,
+        matedLosses,
+        resignedLosses,
+        peakGame,
+        lowGame,
+        percentile: typeof perfMeta?.percentile === "number" ? round1(perfMeta.percentile) : null,
+        rank: typeof perfMeta?.rank === "number" ? perfMeta.rank : null,
+      };
+    });
+
+  // Tilt & streaks (chronological)
+  const chrono = [...games].sort((a, b) => a.created_at - b.created_at);
+  let curWin = 0;
+  let curLoss = 0;
+  let maxWinStreak = 0;
+  let maxLossStreak = 0;
+  let afterWinGames = 0;
+  let afterWinWins = 0;
+  let afterLossGames = 0;
+  let afterLossWins = 0;
+  const tiltBuckets = {
+    afterWin: { games: 0, wins: 0 },
+    after1Loss: { games: 0, wins: 0 },
+    after2PlusLoss: { games: 0, wins: 0 },
+  };
+
+  let prevResult: string | null = null;
+  let prevLossRun = 0;
+  for (const g of chrono) {
+    if (prevResult === "win") {
+      afterWinGames++;
+      tiltBuckets.afterWin.games++;
+      if (g.result === "win") {
+        afterWinWins++;
+        tiltBuckets.afterWin.wins++;
+      }
+    } else if (prevResult === "loss") {
+      afterLossGames++;
+      if (g.result === "win") afterLossWins++;
+      if (prevLossRun >= 2) {
+        tiltBuckets.after2PlusLoss.games++;
+        if (g.result === "win") tiltBuckets.after2PlusLoss.wins++;
+      } else {
+        tiltBuckets.after1Loss.games++;
+        if (g.result === "win") tiltBuckets.after1Loss.wins++;
+      }
+    }
+
+    if (g.result === "win") {
+      curWin++;
+      curLoss = 0;
+      if (curWin > maxWinStreak) maxWinStreak = curWin;
+      prevLossRun = 0;
+    } else if (g.result === "loss") {
+      curLoss++;
+      curWin = 0;
+      if (curLoss > maxLossStreak) maxLossStreak = curLoss;
+      prevLossRun = curLoss;
+    } else {
+      curWin = 0;
+      curLoss = 0;
+      prevLossRun = 0;
+    }
+    prevResult = g.result;
+  }
 
   return {
     comparison,
-    ratingHistory,
+    ratingHistory: downsampleRatingHistory(filtered, 180),
     colorSplit: {
       white: {
-        games: colorSplit.white.games,
-        wins: colorSplit.white.wins,
-        losses: colorSplit.white.losses,
-        draws: colorSplit.white.draws,
-        winRate: pct(colorSplit.white.wins, colorSplit.white.games),
-        avgAccuracy: colorSplit.white.accN > 0 ? round1(colorSplit.white.accSum / colorSplit.white.accN) : null,
+        games: colorStats.white.games,
+        wins: colorStats.white.wins,
+        losses: colorStats.white.losses,
+        draws: colorStats.white.draws,
+        winRate: pct(colorStats.white.wins, colorStats.white.games),
+        avgAccuracy: round1(avg(colorStats.white.accs)),
       },
       black: {
-        games: colorSplit.black.games,
-        wins: colorSplit.black.wins,
-        losses: colorSplit.black.losses,
-        draws: colorSplit.black.draws,
-        winRate: pct(colorSplit.black.wins, colorSplit.black.games),
-        avgAccuracy: colorSplit.black.accN > 0 ? round1(colorSplit.black.accSum / colorSplit.black.accN) : null,
+        games: colorStats.black.games,
+        wins: colorStats.black.wins,
+        losses: colorStats.black.losses,
+        draws: colorStats.black.draws,
+        winRate: pct(colorStats.black.wins, colorStats.black.games),
+        avgAccuracy: round1(avg(colorStats.black.accs)),
       },
     },
-    terminations: terminations.sort((a, b) => b.total - a.total),
-    timePresets: Array.from(presetMap.values())
-      .map((p) => ({ ...p, winRate: pct(p.wins, p.games), flagLossRate: pct(p.flags, p.losses) }))
-      .sort((a, b) => b.games - a.games),
+    terminations: Array.from(termMap.entries())
+      .map(([status, v]) => ({ status, ...v }))
+      .sort((a, b) => b.total - a.total),
+    timePresets: Array.from(presetMap.entries())
+      .map(([label, v]) => ({
+        label,
+        games: v.games,
+        wins: v.wins,
+        losses: v.losses,
+        draws: v.draws,
+        winRate: pct(v.wins, v.games),
+        flags: v.flags,
+        flagLossRate: pct(v.flags, v.losses),
+        ttBlunders: v.ttBlunders,
+      }))
+      .sort((a, b) => b.games - a.games)
+      .slice(0, 12),
     tilt: {
-      maxWinStreak: tilt.max_win_streak,
-      maxLossStreak: tilt.max_loss_streak,
-      afterWinWinRate: pct(tilt.after_win_wins, tilt.after_win_games),
-      afterLossWinRate: pct(tilt.after_loss_wins, tilt.after_loss_games),
-      afterWinGames: tilt.after_win_games,
-      afterLossGames: tilt.after_loss_games,
+      maxWinStreak,
+      maxLossStreak,
+      afterWinWinRate: pct(afterWinWins, afterWinGames),
+      afterLossWinRate: pct(afterLossWins, afterLossGames),
+      afterWinGames,
+      afterLossGames,
       buckets: [
-        {
-          label: "1st Loss",
-          games: tilt.first_loss_games,
-          winRate: pct(tilt.first_loss_wins, tilt.first_loss_games),
-        },
-        {
-          label: "2nd Loss+",
-          games: tilt.second_plus_games,
-          winRate: pct(tilt.second_plus_wins, tilt.second_plus_games),
-        },
-        {
-          label: "After Win",
-          games: tilt.after_win_games,
-          winRate: pct(tilt.after_win_wins, tilt.after_win_games),
-        },
+        { label: "After a Win", games: tiltBuckets.afterWin.games, winRate: pct(tiltBuckets.afterWin.wins, tiltBuckets.afterWin.games) },
+        { label: "After 1 Loss", games: tiltBuckets.after1Loss.games, winRate: pct(tiltBuckets.after1Loss.wins, tiltBuckets.after1Loss.games) },
+        { label: "After 2+ Losses", games: tiltBuckets.after2PlusLoss.games, winRate: pct(tiltBuckets.after2PlusLoss.wins, tiltBuckets.after2PlusLoss.games) },
       ],
     },
-    hourly: hourly.map((h) => ({ ...h, winRate: pct(h.wins, h.games) })),
+    hourly: hourMap,
   };
 }
 
 export async function getLossesReport(
-  db: PgQueryable,
+  store: GameStore,
   username: string,
   filters: FilterParams,
-  opts: { reason?: string; phase?: string; page?: number; pageSize?: number }
+  opts: { reason?: string; phase?: string; page?: number; pageSize?: number } = {}
 ) {
   const lower = username.toLowerCase();
-  const { where, params, nextIdx } = buildFilterSql(lower, filters);
+  const user = await store.getUser(lower);
+  const allLosses = getFilteredResults(user, filters).filter((r) => r.game.result === "loss");
 
-  const extraClauses: string[] = [];
-  const extraParams: (string | number)[] = [];
-  let idx = nextIdx;
-
-  if (opts.reason && opts.reason !== "all") {
-    if (opts.reason === "thrown") {
-      extraClauses.push("has_analysis >= 1 AND max_advantage_cp >= 200");
-    } else {
-      extraClauses.push(`COALESCE(loss_reason, 'other') = $${idx++}`);
-      extraParams.push(opts.reason);
-    }
-  }
-  if (opts.phase && opts.phase !== "all") {
-    extraClauses.push(`COALESCE(loss_phase, 'unknown') = $${idx++}`);
-    extraParams.push(opts.phase);
-  }
-  const extraSql = extraClauses.length ? `AND ${extraClauses.join(" AND ")}` : "";
-
-  const page = Math.max(1, opts.page ?? 1);
-  const pageSize = Math.min(50, Math.max(5, opts.pageSize ?? 20));
-  const offset = (page - 1) * pageSize;
-
-  const limitParamIdx = idx++;
-  const offsetParamIdx = idx++;
-
-  const [
-    totalLossesRes,
-    byReasonRes,
-    byPhaseRes,
-    thrownRes,
-    tpRowsRes,
-    filteredTotalRes,
-    rowsRes,
-    biggestThrowsRes,
-  ] = await Promise.all([
-    db.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM games WHERE ${where} AND result = 'loss'`, params),
-    db.query<{ reason: string; count: number; avgaccuracy: number | null; avgblunders: number | null }>(
-      `SELECT COALESCE(loss_reason, 'other') AS reason, COUNT(*)::int AS count,
-              AVG(CASE WHEN has_analysis >= 1 THEN user_accuracy END) AS avgaccuracy,
-              AVG(CASE WHEN has_analysis >= 1 THEN blunders END) AS avgblunders
-       FROM games
-       WHERE ${where} AND result = 'loss'
-       GROUP BY COALESCE(loss_reason, 'other')
-       ORDER BY count DESC`,
-      params
-    ),
-    db.query<{ phase: string; count: number }>(
-      `SELECT COALESCE(loss_phase, 'unknown') AS phase, COUNT(*)::int AS count
-       FROM games
-       WHERE ${where} AND result = 'loss'
-       GROUP BY COALESCE(loss_phase, 'unknown')
-       ORDER BY count DESC`,
-      params
-    ),
-    db.query<{ c: number }>(
-      `SELECT COUNT(*)::int AS c FROM games WHERE ${where} AND result = 'loss' AND has_analysis >= 1 AND max_advantage_cp >= 200`,
-      params
-    ),
-    db.query<{ turning_point_ply: number }>(
-      `SELECT turning_point_ply FROM games WHERE ${where} AND result = 'loss' AND turning_point_ply IS NOT NULL`,
-      params
-    ),
-    db.query<{ c: number }>(
-      `SELECT COUNT(*)::int AS c FROM games WHERE ${where} AND result = 'loss' ${extraSql}`,
-      [...params, ...extraParams]
-    ),
-    // Extract ONLY summary + turning_move JSONB node inside PostgreSQL instead of shipping 100KB blobs per game!
-    db.query<
-      Omit<GameRow, "raw_json" | "analyzed_json"> & {
-        loss_summary: string | null;
-        turning_move: Record<string, unknown> | null;
-      }
-    >(
-      `SELECT id, speed, created_at, status, user_color, user_rating, user_rating_diff,
-              opponent_name, opponent_rating, opening_eco, opening_name, has_analysis,
-              user_accuracy, user_acpl, blunders, mistakes, loss_reason, loss_phase,
-              turning_point_ply, max_advantage_cp, eval_at_move10_cp, time_trouble_blunders,
-              analyzed_json->'lossDiagnosis'->>'summary' AS loss_summary,
-              CASE
-                WHEN turning_point_ply IS NOT NULL
-                THEN analyzed_json->'moves'->turning_point_ply
-                ELSE NULL
-              END AS turning_move
-       FROM games
-       WHERE ${where} AND result = 'loss' ${extraSql}
-       ORDER BY created_at DESC
-       LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}`,
-      [...params, ...extraParams, pageSize, offset]
-    ),
-    db.query(
-      `SELECT id, speed, created_at, opponent_name, opponent_rating, user_color, max_advantage_cp, turning_point_ply, loss_phase, opening_name
-       FROM games
-       WHERE ${where} AND result = 'loss' AND has_analysis >= 1 AND max_advantage_cp >= 200
-       ORDER BY max_advantage_cp DESC
-       LIMIT 6`,
-      params
-    ),
-  ]);
-
-  const totalLosses = totalLossesRes.rows[0]?.c ?? 0;
-  const thrownGamesCount = thrownRes.rows[0]?.c ?? 0;
-  const filteredTotal = filteredTotalRes.rows[0]?.c ?? 0;
-
-  const buckets = [
+  const reasonMap = new Map<string, { count: number; accs: number[]; blunders: number[] }>();
+  const phaseMap = new Map<string, number>();
+  const hist = [
     { label: "1–10", min: 1, max: 10, count: 0 },
     { label: "11–20", min: 11, max: 20, count: 0 },
     { label: "21–30", min: 21, max: 30, count: 0 },
-    { label: "31–40", min: 31, max: 40, count: 0 },
-    { label: "41+", min: 41, max: 999, count: 0 },
+    { label: "31–45", min: 31, max: 45, count: 0 },
+    { label: "46+", min: 46, max: 999, count: 0 },
   ];
-  for (const r of tpRowsRes.rows) {
-    const moveNum = Math.floor(r.turning_point_ply / 2) + 1;
-    const b = buckets.find((x) => moveNum >= x.min && moveNum <= x.max);
-    if (b) b.count++;
+
+  let thrownGamesCount = 0;
+  const biggestThrowsCandidates: GameRow[] = [];
+
+  for (const r of allLosses) {
+    const g = r.game;
+    const reason = g.loss_reason || "other";
+    const rm = reasonMap.get(reason) ?? { count: 0, accs: [], blunders: [] };
+    rm.count++;
+    if (g.has_analysis >= 1 && g.user_accuracy !== null) rm.accs.push(g.user_accuracy);
+    if (g.has_analysis >= 1) rm.blunders.push(g.blunders);
+    reasonMap.set(reason, rm);
+
+    const ph = g.loss_phase || "middlegame";
+    phaseMap.set(ph, (phaseMap.get(ph) ?? 0) + 1);
+
+    if (g.turning_point_ply !== null && g.turning_point_ply >= 0) {
+      const moveNum = Math.floor(g.turning_point_ply / 2) + 1;
+      for (const b of hist) {
+        if (moveNum >= b.min && moveNum <= b.max) {
+          b.count++;
+          break;
+        }
+      }
+    }
+
+    if (g.max_advantage_cp !== null && g.max_advantage_cp >= 200) {
+      thrownGamesCount++;
+      biggestThrowsCandidates.push(g);
+    }
   }
 
-  const losses = rowsRes.rows.map((r) => {
-    const m = r.turning_move;
-    const turningMove = m
-      ? {
-          ply: Number(m.ply),
-          moveNumber: Number(m.moveNumber),
-          san: String(m.san),
-          bestSan: m.bestSan ? String(m.bestSan) : null,
-          evalBeforeCp: typeof m.evalBeforeCp === "number" ? m.evalBeforeCp : null,
-          evalAfterCp: typeof m.evalAfterCp === "number" ? m.evalAfterCp : null,
-          winPctLoss: typeof m.winPctLoss === "number" ? m.winPctLoss : null,
-          clockRemainingSec: typeof m.clockRemainingSec === "number" ? m.clockRemainingSec : null,
-          coachNote: String(m.coachNote ?? ""),
-        }
-      : null;
+  biggestThrowsCandidates.sort((a, b) => (b.max_advantage_cp ?? 0) - (a.max_advantage_cp ?? 0));
 
-    return {
-      id: r.id,
-      speed: r.speed,
-      created_at: r.created_at,
-      status: r.status,
-      user_color: r.user_color,
-      user_rating: r.user_rating,
-      user_rating_diff: r.user_rating_diff,
-      opponent_name: r.opponent_name,
-      opponent_rating: r.opponent_rating,
-      opening_eco: r.opening_eco,
-      opening_name: r.opening_name,
-      has_analysis: r.has_analysis,
-      user_accuracy: r.user_accuracy,
-      user_acpl: r.user_acpl,
-      blunders: r.blunders,
-      mistakes: r.mistakes,
-      loss_reason: r.loss_reason ?? "other",
-      loss_reason_label: LOSS_REASON_LABELS[r.loss_reason ?? "other"] ?? "Other",
-      loss_phase: r.loss_phase ?? "unknown",
-      turning_point_ply: r.turning_point_ply,
-      max_advantage_cp: r.max_advantage_cp,
-      eval_at_move10_cp: r.eval_at_move10_cp,
-      time_trouble_blunders: r.time_trouble_blunders,
-      summary: r.loss_summary,
-      turningMove,
-    };
+  const filteredLosses = allLosses.filter((r) => {
+    const g = r.game;
+    if (opts.reason && opts.reason !== "all" && (g.loss_reason || "other") !== opts.reason) return false;
+    if (opts.phase && opts.phase !== "all" && (g.loss_phase || "middlegame") !== opts.phase) return false;
+    return true;
   });
 
+  const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
+  const total = filteredLosses.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
+  const slice = filteredLosses.slice((page - 1) * pageSize, page * pageSize);
+
   return {
-    totalLosses,
+    totalLosses: allLosses.length,
     thrownGamesCount,
-    thrownRate: pct(thrownGamesCount, totalLosses),
-    byReason: byReasonRes.rows.map((r) => ({
-      reason: r.reason,
-      label: LOSS_REASON_LABELS[r.reason] ?? r.reason,
-      count: r.count,
-      share: pct(r.count, totalLosses),
-      avgAccuracy: round1(r.avgaccuracy),
-      avgBlunders: round1(r.avgblunders),
+    thrownRate: pct(thrownGamesCount, allLosses.length),
+    byReason: Array.from(reasonMap.entries())
+      .map(([reason, v]) => ({
+        reason,
+        label: LOSS_REASON_LABELS[reason] ?? reason,
+        count: v.count,
+        share: pct(v.count, allLosses.length),
+        avgAccuracy: round1(avg(v.accs)),
+        avgBlunders: round1(avg(v.blunders)),
+      }))
+      .sort((a, b) => b.count - a.count),
+    byPhase: ["opening", "middlegame", "endgame"].map((phase) => {
+      const count = phaseMap.get(phase) ?? 0;
+      return { phase, count, share: pct(count, allLosses.length) };
+    }),
+    moveHistogram: hist.map((b) => ({ label: b.label, count: b.count })),
+    biggestThrows: biggestThrowsCandidates.slice(0, 8).map((g) => ({
+      id: g.id,
+      speed: g.speed,
+      created_at: g.created_at,
+      opponent_name: g.opponent_name,
+      opponent_rating: g.opponent_rating,
+      user_color: g.user_color,
+      max_advantage_cp: g.max_advantage_cp ?? 0,
+      turning_point_ply: g.turning_point_ply,
+      loss_phase: g.loss_phase,
+      opening_name: g.opening_name,
     })),
-    byPhase: byPhaseRes.rows.map((r) => ({
-      phase: r.phase,
-      count: r.count,
-      share: pct(r.count, totalLosses),
-    })),
-    moveHistogram: buckets,
-    biggestThrows: biggestThrowsRes.rows,
-    losses,
-    pagination: {
-      page,
-      pageSize,
-      total: filteredTotal,
-      totalPages: Math.max(1, Math.ceil(filteredTotal / pageSize)),
-    },
+    losses: slice.map((r) => {
+      const g = r.game;
+      const reason = g.loss_reason || "other";
+      const tp =
+        g.turning_point_ply !== null
+          ? r.analyzed.moves.find((m) => m.ply === g.turning_point_ply) ?? null
+          : null;
+      return {
+        id: g.id,
+        speed: g.speed,
+        created_at: g.created_at,
+        status: g.status,
+        user_color: g.user_color,
+        opponent_name: g.opponent_name,
+        opponent_rating: g.opponent_rating,
+        opening_name: g.opening_name,
+        has_analysis: g.has_analysis,
+        user_accuracy: g.user_accuracy,
+        blunders: g.blunders,
+        loss_reason: reason,
+        loss_reason_label: LOSS_REASON_LABELS[reason] ?? reason,
+        loss_phase: g.loss_phase || "middlegame",
+        turning_point_ply: g.turning_point_ply,
+        max_advantage_cp: g.max_advantage_cp,
+        summary: r.analyzed.lossDiagnosis.summary,
+        turningMove: tp
+          ? {
+              ply: tp.ply,
+              moveNumber: tp.moveNumber,
+              san: tp.san,
+              bestSan: tp.bestSan,
+              evalBeforeCp: tp.evalBeforeCp,
+              evalAfterCp: tp.evalAfterCp,
+              winPctLoss: tp.winPctLoss,
+              clockRemainingSec: tp.clockRemainingSec,
+              coachNote: tp.coachNote,
+            }
+          : null,
+      };
+    }),
+    pagination: { page, pageSize, total, totalPages },
   };
 }
 
-export async function getPatternsReport(db: PgQueryable, username: string, filters: FilterParams) {
+export async function getPatternsReport(store: GameStore, username: string, filters: FilterParams) {
   const lower = username.toLowerCase();
-  const { where, params, nextIdx } = buildFilterSql(lower, filters);
-  const pFilter = buildFilterSql(lower, filters, "p");
+  const user = await store.getUser(lower);
+  const filtered = getFilteredResults(user, filters);
+  const analyzedGames = filtered.filter((r) => r.game.has_analysis >= 1);
+  const analyzedCount = analyzedGames.length;
+  const recentIds = new Set(analyzedGames.slice(0, Math.min(20, Math.ceil(analyzedCount / 2))).map((r) => r.game.id));
+  const olderCount = Math.max(0, analyzedCount - recentIds.size);
 
-  const [statsAndGroupsRes, examplesRes, drillsRes] = await Promise.all([
-    db.query<{
-      analyzed_games: number;
-      category: "mistake" | "missed_pattern" | null;
-      pattern_type: PatternType | null;
-      count: number | null;
-      avgcploss: number | null;
-      totalcploss: number | null;
-      avgwinpctloss: number | null;
-      recentcount: number | null;
-    }>(
-      `WITH counts AS (
-         SELECT COUNT(*)::int AS analyzed_games
-         FROM games
-         WHERE ${where} AND has_analysis >= 1
-       ),
-       recent30 AS (
-         SELECT id
-         FROM games
-         WHERE ${where} AND has_analysis >= 1
-         ORDER BY created_at DESC
-         LIMIT 30
-       ),
-       grouped AS (
-         SELECT p.category,
-                p.pattern_type,
-                COUNT(*)::int AS count,
-                AVG(p.cp_loss) AS avgcploss,
-                SUM(p.cp_loss)::int AS totalcploss,
-                AVG(p.win_pct_loss) AS avgwinpctloss,
-                COUNT(*) FILTER (WHERE p.game_id IN (SELECT id FROM recent30))::int AS recentcount
-         FROM pattern_events p
-         WHERE ${pFilter.where}
-         GROUP BY p.category, p.pattern_type
-       )
-       SELECT c.analyzed_games, g.category, g.pattern_type, g.count, g.avgcploss,
-              g.totalcploss, g.avgwinpctloss, g.recentcount
-       FROM counts c
-       LEFT JOIN grouped g ON TRUE
-       ORDER BY g.count DESC NULLS LAST`,
-      params
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT e.*, g.opponent_name, g.opponent_rating, g.opening_name, g.result AS game_result
-       FROM UNNEST($${nextIdx}::text[], $${nextIdx + 1}::text[]) AS kt(category, pattern_type)
-       CROSS JOIN LATERAL (
-         SELECT p.id, p.game_id, p.speed, p.user_color, p.created_at, p.category, p.pattern_type,
-                p.ply, p.phase, p.fen_before, p.played_san, p.played_uci, p.best_san, p.best_uci,
-                p.eval_before_cp, p.eval_after_cp, p.cp_loss, p.win_pct_loss, p.explanation
-         FROM pattern_events p
-         WHERE ${pFilter.where}
-           AND p.category = kt.category
-           AND p.pattern_type = kt.pattern_type
-         ORDER BY p.created_at DESC
-         LIMIT 8
-       ) e
-       JOIN games g ON g.id = e.game_id
-       ORDER BY e.created_at DESC`,
-      [...pFilter.params, ALL_PATTERN_CATEGORIES, ALL_PATTERN_TYPES]
-    ),
-    db.query<Record<string, unknown>>(
-      `WITH combined AS (
-         (SELECT p.id, p.game_id, p.speed, p.user_color, p.created_at, p.category, p.pattern_type,
-                 p.ply, p.phase, p.fen_before, p.played_san, p.played_uci, p.best_san, p.best_uci,
-                 p.variation, p.eval_before_cp, p.eval_after_cp, p.cp_loss, p.win_pct_loss, p.explanation,
-                 1 AS prio
-          FROM pattern_events p
-          WHERE ${pFilter.where} AND p.category = 'missed_pattern' AND p.cp_loss >= 150 AND p.best_uci != ''
-          ORDER BY p.cp_loss DESC
-          LIMIT 30)
-         UNION ALL
-         (SELECT p.id, p.game_id, p.speed, p.user_color, p.created_at, p.category, p.pattern_type,
-                 p.ply, p.phase, p.fen_before, p.played_san, p.played_uci, p.best_san, p.best_uci,
-                 p.variation, p.eval_before_cp, p.eval_after_cp, p.cp_loss, p.win_pct_loss, p.explanation,
-                 2 AS prio
-          FROM pattern_events p
-          WHERE ${pFilter.where} AND p.category = 'mistake' AND p.cp_loss >= 220 AND p.best_uci != ''
-          ORDER BY p.cp_loss DESC
-          LIMIT 30)
-       ),
-       deduped AS (
-         SELECT DISTINCT ON (game_id, ply) *
-         FROM combined
-         ORDER BY game_id, ply, prio ASC, cp_loss DESC
-       )
-       SELECT d.id, d.game_id, d.speed, d.user_color, d.created_at, d.category, d.pattern_type,
-              d.ply, d.phase, d.fen_before, d.played_san, d.played_uci, d.best_san, d.best_uci,
-              d.variation, d.eval_before_cp, d.eval_after_cp, d.cp_loss, d.win_pct_loss, d.explanation,
-              g.opponent_name, g.opening_name
-       FROM deduped d
-       JOIN games g ON g.id = d.game_id
-       ORDER BY d.prio ASC, d.cp_loss DESC
-       LIMIT 30`,
-      pFilter.params
-    ),
-  ]);
+  type EnrichedPattern = PatternEvent & {
+    label: string;
+    opponent_name: string;
+    opponent_rating: number | null;
+    opening_name: string | null;
+    game_result: string;
+  };
 
-  const analyzedGames = statsAndGroupsRes.rows[0]?.analyzed_games ?? 0;
-  const recentCount = Math.min(30, analyzedGames);
-  const olderCount = Math.max(0, analyzedGames - recentCount);
-
-  const examplesByKey = new Map<string, Record<string, unknown>[]>();
-  for (const ev of examplesRes.rows) {
-    const key = `${ev.category}:${ev.pattern_type}`;
-    if (!examplesByKey.has(key)) examplesByKey.set(key, []);
-    examplesByKey.get(key)!.push({
-      ...ev,
-      variation: null,
-      clock_remaining_sec: null,
-    });
-  }
-
-  const groupRows = statsAndGroupsRes.rows.filter(
-    (g): g is {
-      analyzed_games: number;
+  const groupMap = new Map<
+    string,
+    {
       category: "mistake" | "missed_pattern";
       pattern_type: PatternType;
       count: number;
-      avgcploss: number;
-      totalcploss: number;
-      avgwinpctloss: number;
-      recentcount: number;
-    } => g.category !== null && g.pattern_type !== null && g.count !== null
-  );
+      totalCpLoss: number;
+      winPctLosses: number[];
+      recentCount: number;
+      olderCount: number;
+      examples: EnrichedPattern[];
+    }
+  >();
 
-  const formatGroup = (g: (typeof groupRows)[number]) => {
-    const key = `${g.category}:${g.pattern_type}`;
-    const meta = PATTERN_META[g.pattern_type];
-    const oldercount = Math.max(0, g.count - (g.recentcount ?? 0));
-    const recentRate = recentCount > 0 ? ((g.recentcount ?? 0) / recentCount) * 10 : 0;
-    const olderRate = olderCount > 0 ? (oldercount / olderCount) * 10 : recentRate;
-    const trend: "improving" | "worsening" | "steady" =
-      olderCount < 10
-        ? "steady"
-        : recentRate < olderRate * 0.8
-          ? "improving"
-          : recentRate > olderRate * 1.2
-            ? "worsening"
-            : "steady";
+  const drillCandidates: EnrichedPattern[] = [];
 
-    return {
-      category: g.category,
-      pattern_type: g.pattern_type,
-      label: meta?.label ?? g.pattern_type,
-      tip: meta?.shortTip ?? "",
-      count: g.count,
-      per10Games: analyzedGames > 0 ? Math.round((g.count / analyzedGames) * 100) / 10 : 0,
-      avgCpLoss: Math.round(g.avgcploss ?? 0),
-      totalCpLoss: Math.round(g.totalcploss ?? 0),
-      avgWinPctLoss: round1(g.avgwinpctloss),
-      trend,
-      recentRate: round1(recentRate),
-      olderRate: round1(olderRate),
-      examples: examplesByKey.get(key) ?? [],
-    };
-  };
+  for (const r of analyzedGames) {
+    const g = r.game;
+    const isRecent = recentIds.has(g.id);
+    for (const p of r.patternEvents) {
+      const meta = PATTERN_META[p.pattern_type];
+      const enriched: EnrichedPattern = {
+        ...p,
+        label: meta?.label ?? p.pattern_type,
+        opponent_name: g.opponent_name,
+        opponent_rating: g.opponent_rating,
+        opening_name: g.opening_name,
+        game_result: g.result,
+      };
 
-  const mistakes = groupRows.filter((g) => g.category === "mistake").map(formatGroup);
-  const missedPatterns = groupRows.filter((g) => g.category === "missed_pattern").map(formatGroup);
+      const key = `${p.category}:${p.pattern_type}`;
+      let grp = groupMap.get(key);
+      if (!grp) {
+        grp = {
+          category: p.category,
+          pattern_type: p.pattern_type,
+          count: 0,
+          totalCpLoss: 0,
+          winPctLosses: [],
+          recentCount: 0,
+          olderCount: 0,
+          examples: [],
+        };
+        groupMap.set(key, grp);
+      }
+      grp.count++;
+      grp.totalCpLoss += p.cp_loss;
+      grp.winPctLosses.push(p.win_pct_loss);
+      if (isRecent) grp.recentCount++;
+      else grp.olderCount++;
+      if (grp.examples.length < 8) {
+        grp.examples.push(enriched);
+      }
 
-  const drills = drillsRes.rows.map((d) => ({
-    ...d,
-    clock_remaining_sec: null,
-    label: PATTERN_META[d.pattern_type as PatternType]?.label ?? d.pattern_type,
-  }));
+      if (p.best_uci && p.best_uci.length >= 4 && p.fen_before) {
+        drillCandidates.push(enriched);
+      }
+    }
+  }
+
+  const buildGroups = (cat: "mistake" | "missed_pattern") =>
+    Array.from(groupMap.values())
+      .filter((g) => g.category === cat)
+      .sort((a, b) => b.count - a.count)
+      .map((g) => {
+        const meta = PATTERN_META[g.pattern_type];
+        const recentRate = recentIds.size > 0 ? round1((g.recentCount / recentIds.size) * 10) : null;
+        const olderRate = olderCount > 0 ? round1((g.olderCount / olderCount) * 10) : null;
+        let trend: "improving" | "worsening" | "steady" = "steady";
+        if (recentRate !== null && olderRate !== null) {
+          if (recentRate < olderRate * 0.82) trend = "improving";
+          else if (recentRate > olderRate * 1.18) trend = "worsening";
+        }
+        return {
+          category: g.category,
+          pattern_type: g.pattern_type,
+          label: meta?.label ?? g.pattern_type,
+          tip: meta?.shortTip ?? "",
+          count: g.count,
+          per10Games: analyzedCount > 0 ? round1((g.count / analyzedCount) * 10) ?? 0 : 0,
+          avgCpLoss: Math.round(g.totalCpLoss / Math.max(1, g.count)),
+          totalCpLoss: Math.round(g.totalCpLoss),
+          avgWinPctLoss: round1(avg(g.winPctLosses)),
+          trend,
+          recentRate,
+          olderRate,
+          examples: g.examples,
+        };
+      });
+
+  drillCandidates.sort((a, b) => b.win_pct_loss - a.win_pct_loss || b.created_at - a.created_at);
 
   return {
-    analyzedGames,
-    mistakes,
-    missedPatterns,
-    drills,
+    analyzedGames: analyzedCount,
+    mistakes: buildGroups("mistake"),
+    missedPatterns: buildGroups("missed_pattern"),
+    drills: drillCandidates.slice(0, 30),
   };
 }
 
 export async function getOpeningsReport(
-  db: PgQueryable,
+  store: GameStore,
   username: string,
   filters: FilterParams,
-  color: "white" | "black" = "white",
-  fen?: string
+  opts: { side?: "white" | "black"; fen?: string } = {}
 ) {
   const lower = username.toLowerCase();
-  const scopedFilters: FilterParams = { ...filters, color };
-  const { where, params } = buildFilterSql(lower, scopedFilters);
-  const oFilter = buildFilterSql(lower, scopedFilters, "o");
-  const targetFen = fen ? fen.split(" ").slice(0, 4).join(" ") : START_FEN4;
-  const fenParamIdx = oFilter.nextIdx;
+  const user = await store.getUser(lower);
+  const side: "white" | "black" = opts.side === "black" ? "black" : "white";
+  const sideFilters: FilterParams = { ...filters, color: side };
+  const filtered = getFilteredResults(user, sideFilters);
 
-  const [openingRes, devRes, treeRes, leaksRes] = await Promise.all([
-    db.query<{
-      eco: string;
-      name: string;
-      games: number;
-      wins: number;
-      losses: number;
-      draws: number;
-      avgeval10: number | null;
-      avgopeningacc: number | null;
-      avgaccuracy: number | null;
-      avgcastlemove: number | null;
-      castledgames: number;
-    }>(
-      `SELECT
-        opening_eco AS eco,
-        opening_name AS name,
-        COUNT(*)::int AS games,
-        COALESCE(SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-        COALESCE(SUM(CASE WHEN result = 'loss' THEN 1 ELSE 0 END), 0)::int AS losses,
-        COALESCE(SUM(CASE WHEN result = 'draw' THEN 1 ELSE 0 END), 0)::int AS draws,
-        AVG(CASE WHEN has_analysis >= 1 THEN eval_at_move10_cp END) AS avgeval10,
-        AVG(CASE WHEN has_analysis >= 1 THEN opening_accuracy END) AS avgopeningacc,
-        AVG(CASE WHEN has_analysis >= 1 THEN user_accuracy END) AS avgaccuracy,
-        AVG(CASE WHEN castled_move IS NOT NULL THEN castled_move END) AS avgcastlemove,
-        COALESCE(SUM(CASE WHEN castled_move IS NOT NULL THEN 1 ELSE 0 END), 0)::int AS castledgames
-       FROM games
-       WHERE ${where} AND opening_name IS NOT NULL
-       GROUP BY opening_eco, opening_name
-       ORDER BY games DESC`,
-      params
-    ),
-    db.query<Record<string, number | null>>(
-      `SELECT
-        COUNT(*)::int AS total,
-        COALESCE(SUM(CASE WHEN castled_move IS NOT NULL THEN 1 ELSE 0 END), 0)::int AS castled,
-        COALESCE(SUM(CASE WHEN castled_move IS NOT NULL AND result = 'win' THEN 1 ELSE 0 END), 0)::int AS "castledWins",
-        COALESCE(SUM(CASE WHEN castled_move IS NULL AND ply_count >= 20 THEN 1 ELSE 0 END), 0)::int AS "uncastledLong",
-        COALESCE(SUM(CASE WHEN castled_move IS NULL AND ply_count >= 20 AND result = 'win' THEN 1 ELSE 0 END), 0)::int AS "uncastledLongWins",
-        AVG(CASE WHEN castled_move IS NOT NULL THEN castled_move END) AS "avgCastleMove",
-        AVG(developed_minors_m10) AS "avgDevelopedMinors",
-        COALESCE(SUM(CASE WHEN early_queen_move IS NOT NULL THEN 1 ELSE 0 END), 0)::int AS "earlyQueenGames",
-        COALESCE(SUM(CASE WHEN early_queen_move IS NOT NULL AND result = 'win' THEN 1 ELSE 0 END), 0)::int AS "earlyQueenWins",
-        AVG(CASE WHEN has_analysis >= 1 THEN eval_at_move10_cp END) AS "avgEval10",
-        AVG(CASE WHEN has_analysis >= 1 THEN opening_accuracy END) AS "avgOpeningAcc"
-      FROM games WHERE ${where}`,
-      params
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT
-        o.move_san,
-        o.move_uci,
-        o.fen_after,
-        o.is_user_move,
-        COUNT(*)::int AS games,
-        COALESCE(SUM(CASE WHEN o.game_result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-        COALESCE(SUM(CASE WHEN o.game_result = 'loss' THEN 1 ELSE 0 END), 0)::int AS losses,
-        COALESCE(SUM(CASE WHEN o.game_result = 'draw' THEN 1 ELSE 0 END), 0)::int AS draws,
-        AVG(o.eval_after_cp) AS "avgEvalAfter",
-        AVG(o.cp_loss) AS "avgCpLoss",
-        MAX(o.best_san) AS "sampleBestSan"
-      FROM opening_positions o
-      WHERE ${oFilter.where} AND o.fen_before = $${fenParamIdx}
-      GROUP BY o.move_san, o.move_uci, o.fen_after, o.is_user_move
-      ORDER BY games DESC
-      LIMIT 15`,
-      [...oFilter.params, targetFen]
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT
-        o.fen_before,
-        o.move_san,
-        MAX(o.move_uci) AS move_uci,
-        MAX(o.best_san) AS best_san,
-        MAX(o.best_uci) AS best_uci,
-        MIN(o.ply)::int AS ply,
-        COUNT(*)::int AS count,
-        AVG(o.cp_loss) AS "avgCpLoss",
-        MAX(o.game_id) AS "sampleGameId",
-        MAX(g.opening_name) AS opening_name,
-        COALESCE(SUM(CASE WHEN o.game_result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins
-      FROM opening_positions o
-      JOIN games g ON g.id = o.game_id
-      WHERE ${oFilter.where}
-        AND o.is_user_move = 1
-        AND o.cp_loss >= 75
-        AND o.best_san IS NOT NULL
-        AND o.best_san != o.move_san
-      GROUP BY o.fen_before, o.move_san
-      HAVING COUNT(*) >= 2
-      ORDER BY count DESC, AVG(o.cp_loss) DESC
-      LIMIT 12`,
-      oFilter.params
-    ),
-  ]);
+  const treeFenFull = opts.fen?.trim() || `${START_FEN4} 0 1`;
+  const treeFen4 = treeFenFull.split(" ").slice(0, 4).join(" ");
+
+  let castledCount = 0;
+  let castledWins = 0;
+  let uncastledLong = 0;
+  let uncastledLongWins = 0;
+  const castleMoves: number[] = [];
+  const devMinors: number[] = [];
+  let earlyQueenGames = 0;
+  let earlyQueenWins = 0;
+  const eval10s: number[] = [];
+  const openAccs: number[] = [];
 
   const familyMap = new Map<
     string,
     {
-      family: string;
       eco: string;
       games: number;
       wins: number;
       losses: number;
       draws: number;
-      evalSum: number;
-      evalN: number;
-      opAccSum: number;
-      opAccN: number;
-      variations: {
-        eco: string;
-        name: string;
-        games: number;
-        wins: number;
-        losses: number;
-        draws: number;
-        winRate: number;
-        avgEval10: number | null;
-        avgOpeningAcc: number | null;
-        avgAccuracy: number | null;
-        avgCastleMove: number | null;
-        castledGames: number;
-      }[];
+      eval10s: number[];
+      openAccs: number[];
+      variations: Map<
+        string,
+        { eco: string; name: string; games: number; wins: number; losses: number; draws: number; eval10s: number[]; openAccs: number[] }
+      >;
     }
   >();
 
-  for (const r of openingRes.rows) {
-    const familyName = r.name.split(":")[0].trim();
-    if (!familyMap.has(familyName)) {
-      familyMap.set(familyName, {
-        family: familyName,
-        eco: r.eco ?? "",
-        games: 0,
-        wins: 0,
-        losses: 0,
-        draws: 0,
-        evalSum: 0,
-        evalN: 0,
-        opAccSum: 0,
-        opAccN: 0,
-        variations: [],
-      });
+  const treeMap = new Map<
+    string,
+    {
+      san: string;
+      uci: string;
+      fenAfter: string;
+      isUserMove: boolean;
+      games: number;
+      wins: number;
+      losses: number;
+      draws: number;
+      evals: number[];
+      cpLosses: number[];
+      sampleBestSan: string | null;
     }
-    const f = familyMap.get(familyName)!;
-    f.games += r.games;
-    f.wins += r.wins;
-    f.losses += r.losses;
-    f.draws += r.draws;
-    if (r.avgeval10 !== null) {
-      f.evalSum += r.avgeval10 * r.games;
-      f.evalN += r.games;
+  >();
+
+  const leakMap = new Map<
+    string,
+    {
+      fenBefore: string;
+      moveSan: string;
+      moveUci: string;
+      bestSan: string | null;
+      bestUci: string | null;
+      ply: number;
+      count: number;
+      cpLosses: number[];
+      wins: number;
+      sampleGameId: string;
+      openingName: string;
     }
-    if (r.avgopeningacc !== null) {
-      f.opAccSum += r.avgopeningacc * r.games;
-      f.opAccN += r.games;
+  >();
+
+  for (const r of filtered) {
+    const g = r.game;
+    if (g.castled_move !== null) {
+      castledCount++;
+      castleMoves.push(g.castled_move);
+      if (g.result === "win") castledWins++;
+    } else if (g.ply_count >= 24) {
+      uncastledLong++;
+      if (g.result === "win") uncastledLongWins++;
     }
-    f.variations.push({
-      eco: r.eco ?? "",
-      name: r.name,
-      games: r.games,
-      wins: r.wins,
-      losses: r.losses,
-      draws: r.draws,
-      winRate: pct(r.wins, r.games),
-      avgEval10: round1(r.avgeval10),
-      avgOpeningAcc: round1(r.avgopeningacc),
-      avgAccuracy: round1(r.avgaccuracy),
-      avgCastleMove: round1(r.avgcastlemove),
-      castledGames: r.castledgames,
-    });
+    if (g.developed_minors_m10 !== null) devMinors.push(g.developed_minors_m10);
+    if (g.early_queen_move !== null) {
+      earlyQueenGames++;
+      if (g.result === "win") earlyQueenWins++;
+    }
+    if (g.eval_at_move10_cp !== null) eval10s.push(g.eval_at_move10_cp);
+    if (g.opening_accuracy !== null) openAccs.push(g.opening_accuracy);
+
+    const fullName = g.opening_name || "Unknown Opening";
+    const familyName = fullName.split(":")[0].trim() || fullName;
+    const eco = g.opening_eco || "—";
+
+    let fam = familyMap.get(familyName);
+    if (!fam) {
+      fam = { eco, games: 0, wins: 0, losses: 0, draws: 0, eval10s: [], openAccs: [], variations: new Map() };
+      familyMap.set(familyName, fam);
+    }
+    fam.games++;
+    if (g.result === "win") fam.wins++;
+    else if (g.result === "loss") fam.losses++;
+    else fam.draws++;
+    if (g.eval_at_move10_cp !== null) fam.eval10s.push(g.eval_at_move10_cp);
+    if (g.opening_accuracy !== null) fam.openAccs.push(g.opening_accuracy);
+
+    let vr = fam.variations.get(fullName);
+    if (!vr) {
+      vr = { eco, name: fullName, games: 0, wins: 0, losses: 0, draws: 0, eval10s: [], openAccs: [] };
+      fam.variations.set(fullName, vr);
+    }
+    vr.games++;
+    if (g.result === "win") vr.wins++;
+    else if (g.result === "loss") vr.losses++;
+    else vr.draws++;
+    if (g.eval_at_move10_cp !== null) vr.eval10s.push(g.eval_at_move10_cp);
+    if (g.opening_accuracy !== null) vr.openAccs.push(g.opening_accuracy);
+
+    for (const op of r.openingPositions) {
+      const fen4 = op.fen_before.split(" ").slice(0, 4).join(" ");
+      if (fen4 === treeFen4) {
+        const key = `${op.move_san}|${op.move_uci}`;
+        let tm = treeMap.get(key);
+        if (!tm) {
+          tm = {
+            san: op.move_san,
+            uci: op.move_uci,
+            fenAfter: op.fen_after,
+            isUserMove: op.is_user_move === 1,
+            games: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            evals: [],
+            cpLosses: [],
+            sampleBestSan: op.best_san,
+          };
+          treeMap.set(key, tm);
+        }
+        tm.games++;
+        if (op.game_result === "win") tm.wins++;
+        else if (op.game_result === "loss") tm.losses++;
+        else tm.draws++;
+        if (op.eval_after_cp !== null) tm.evals.push(op.eval_after_cp);
+        if (op.cp_loss !== null) tm.cpLosses.push(op.cp_loss);
+        if (!tm.sampleBestSan && op.best_san) tm.sampleBestSan = op.best_san;
+      }
+
+      if (op.is_user_move === 1 && op.cp_loss !== null && op.cp_loss >= 80) {
+        const lkey = `${fen4}|${op.move_san}`;
+        let lk = leakMap.get(lkey);
+        if (!lk) {
+          lk = {
+            fenBefore: op.fen_before,
+            moveSan: op.move_san,
+            moveUci: op.move_uci,
+            bestSan: op.best_san,
+            bestUci: op.best_uci,
+            ply: op.ply,
+            count: 0,
+            cpLosses: [],
+            wins: 0,
+            sampleGameId: op.game_id,
+            openingName: fullName,
+          };
+          leakMap.set(lkey, lk);
+        }
+        lk.count++;
+        lk.cpLosses.push(op.cp_loss);
+        if (op.game_result === "win") lk.wins++;
+      }
+    }
   }
 
-  const families = Array.from(familyMap.values())
-    .map((f) => ({
-      family: f.family,
+  const totalTreeGames = Array.from(treeMap.values()).reduce((s, m) => s + m.games, 0);
+  const treeMoves = Array.from(treeMap.values())
+    .sort((a, b) => b.games - a.games)
+    .slice(0, 14)
+    .map((m) => ({
+      san: m.san,
+      uci: m.uci,
+      fenAfter: m.fenAfter,
+      isUserMove: m.isUserMove,
+      games: m.games,
+      share: pct(m.games, totalTreeGames),
+      wins: m.wins,
+      losses: m.losses,
+      draws: m.draws,
+      winRate: pct(m.wins, m.games),
+      avgEvalAfterCp: round1(avg(m.evals)),
+      avgCpLoss: round1(avg(m.cpLosses)),
+      sampleBestSan: m.sampleBestSan,
+    }));
+
+  const families = Array.from(familyMap.entries())
+    .map(([family, f]) => ({
+      family,
       eco: f.eco,
       games: f.games,
       wins: f.wins,
       losses: f.losses,
       draws: f.draws,
       winRate: pct(f.wins, f.games),
-      avgEval10: f.evalN > 0 ? Math.round(f.evalSum / f.evalN) : null,
-      avgOpeningAcc: f.opAccN > 0 ? round1(f.opAccSum / f.opAccN) : null,
-      variations: f.variations.sort((a, b) => b.games - a.games),
+      avgEval10: round1(avg(f.eval10s)),
+      avgOpeningAcc: round1(avg(f.openAccs)),
+      variations: Array.from(f.variations.values())
+        .map((v) => ({
+          eco: v.eco,
+          name: v.name,
+          games: v.games,
+          wins: v.wins,
+          losses: v.losses,
+          draws: v.draws,
+          winRate: pct(v.wins, v.games),
+          avgEval10: round1(avg(v.eval10s)),
+          avgOpeningAcc: round1(avg(v.openAccs)),
+        }))
+        .sort((a, b) => b.games - a.games)
+        .slice(0, 12),
     }))
-    .sort((a, b) => b.games - a.games);
+    .sort((a, b) => b.games - a.games)
+    .slice(0, 20);
 
-  const devRow = devRes.rows[0] ?? {};
-  const treeTotal = treeRes.rows.reduce((s, m) => s + Number(m.games ?? 0), 0);
-  const treeMoves = treeRes.rows.map((m) => ({
-    san: String(m.move_san),
-    uci: String(m.move_uci),
-    fenAfter: String(m.fen_after),
-    isUserMove: Boolean(m.is_user_move),
-    games: Number(m.games ?? 0),
-    share: pct(Number(m.games ?? 0), treeTotal),
-    wins: Number(m.wins ?? 0),
-    losses: Number(m.losses ?? 0),
-    draws: Number(m.draws ?? 0),
-    winRate: pct(Number(m.wins ?? 0), Number(m.games ?? 0)),
-    avgEvalAfterCp: m.avgEvalAfter !== null ? Math.round(Number(m.avgEvalAfter)) : null,
-    avgCpLoss: m.avgCpLoss !== null ? Math.round(Number(m.avgCpLoss)) : null,
-    sampleBestSan: m.sampleBestSan ? String(m.sampleBestSan) : null,
-  }));
+  const leaks = Array.from(leakMap.values())
+    .sort((a, b) => b.count - a.count || (avg(b.cpLosses) ?? 0) - (avg(a.cpLosses) ?? 0))
+    .slice(0, 12)
+    .map((l) => ({
+      fenBefore: l.fenBefore,
+      moveSan: l.moveSan,
+      moveUci: l.moveUci,
+      bestSan: l.bestSan,
+      bestUci: l.bestUci,
+      ply: l.ply,
+      moveNumber: Math.floor(l.ply / 2) + 1,
+      count: l.count,
+      avgCpLoss: Math.round(avg(l.cpLosses) ?? 0),
+      sampleGameId: l.sampleGameId,
+      openingName: l.openingName,
+      winRate: pct(l.wins, l.count),
+    }));
 
-  const leaks = leaksRes.rows.map((l) => ({
-    fenBefore: String(l.fen_before),
-    moveSan: String(l.move_san),
-    moveUci: String(l.move_uci),
-    bestSan: l.best_san ? String(l.best_san) : null,
-    bestUci: l.best_uci ? String(l.best_uci) : null,
-    ply: Number(l.ply),
-    moveNumber: Math.floor(Number(l.ply) / 2) + 1,
-    count: Number(l.count),
-    avgCpLoss: Math.round(Number(l.avgCpLoss)),
-    sampleGameId: String(l.sampleGameId),
-    openingName: String(l.opening_name ?? "Opening"),
-    winRate: pct(Number(l.wins ?? 0), Number(l.count)),
-  }));
-
-  const studyPlan: { priority: number; title: string; detail: string; targetFen?: string; gameId?: string }[] = [];
-  const totalDev = Number(devRow.total ?? 0);
-  const castledRate = pct(Number(devRow.castled ?? 0), totalDev);
-  const earlyQRate = pct(Number(devRow.earlyQueenGames ?? 0), totalDev);
-
-  if (leaks[0]) {
+  const studyPlan: Array<{ priority: number; title: string; detail: string; targetFen?: string; gameId?: string }> = [];
+  if (leaks.length > 0) {
+    const top = leaks[0];
     studyPlan.push({
       priority: 1,
-      title: `Fix your #1 recurring leak: ${leaks[0].moveNumber}. ${leaks[0].moveSan} → ${leaks[0].bestSan}`,
-      detail: `In ${leaks[0].openingName}, you played ${leaks[0].moveSan} ${leaks[0].count} times (avg -${(leaks[0].avgCpLoss / 100).toFixed(2)} pawns). Switching to ${leaks[0].bestSan} gives you an immediate boost.`,
-      targetFen: leaks[0].fenBefore,
-      gameId: leaks[0].sampleGameId,
+      title: `Fix recurring move ${top.moveNumber}. ${top.moveSan} in ${top.openingName}`,
+      detail: `Cost ~${top.avgCpLoss} cp across ${top.count} game(s).${top.bestSan ? ` Prefer ${top.bestSan}.` : ""}`,
+      targetFen: top.fenBefore,
+      gameId: top.sampleGameId,
     });
   }
-
-  const weakFamily = families.filter((f) => f.games >= 5).sort((a, b) => a.winRate - b.winRate)[0];
+  const weakFamily = families.find((f) => f.games >= 3 && f.winRate < 42);
   if (weakFamily) {
     studyPlan.push({
-      priority: 2,
-      title: `Repair your ${weakFamily.family} (${weakFamily.winRate}% winrate)`,
-      detail: `Across ${weakFamily.games} games as ${color}, you score ${weakFamily.wins}W / ${weakFamily.losses}L${weakFamily.avgEval10 !== null ? ` with ${(weakFamily.avgEval10 / 100).toFixed(1)} avg eval at move 10` : ""}. Review the worst-performing sub-variation.`,
-    });
-  }
-
-  const strongFamily = families.filter((f) => f.games >= 5).sort((a, b) => b.winRate - a.winRate)[0];
-  if (strongFamily && strongFamily.family !== weakFamily?.family) {
-    studyPlan.push({
-      priority: 3,
-      title: `Lean into your best weapon: ${strongFamily.family} (${strongFamily.winRate}%)`,
-      detail: `You win ${strongFamily.winRate}% across ${strongFamily.games} games. Deepen your preparation here so opponents fall out of book first.`,
-    });
-  }
-
-  if (castledRate < 65) {
-    studyPlan.push({
-      priority: 4,
-      title: `Castle earlier (currently ${castledRate}% of games)`,
-      detail: `When you castle as ${color}, you win ${pct(Number(devRow.castledWins ?? 0), Number(devRow.castled ?? 0))}%, compared to ${pct(Number(devRow.uncastledLongWins ?? 0), Number(devRow.uncastledLong ?? 0))}% in long games where you leave your king in the center.`,
-    });
-  }
-
-  if (earlyQRate >= 15) {
-    studyPlan.push({
-      priority: 5,
-      title: `Delay early Queen sorties (${earlyQRate}% of games)`,
-      detail: `Bringing your queen out by move 6 leaves her vulnerable to tempo-gaining attacks while your minor pieces wait on the back rank.`,
-    });
-  }
-
-  if (studyPlan.length < 5) {
-    studyPlan.push({
       priority: studyPlan.length + 1,
-      title: "Aim for 3+ minor pieces developed by move 10",
-      detail: `Currently you average ${round1(devRow.avgDevelopedMinors) ?? 0}/4 minor pieces developed by move 10 as ${color}. Follow the knights-before-bishops and control-the-center checklist.`,
+      title: `Shore up ${weakFamily.family} (${weakFamily.winRate}% win rate)`,
+      detail: `Across ${weakFamily.games} games as ${side}, avg move-10 eval is ${weakFamily.avgEval10 ?? "N/A"} cp.`,
     });
   }
 
   return {
-    color,
+    color: side,
     development: {
-      totalGames: totalDev,
-      castledCount: Number(devRow.castled ?? 0),
-      castledRate,
-      castledWinRate: pct(Number(devRow.castledWins ?? 0), Number(devRow.castled ?? 0)),
-      uncastledLongWinRate: pct(Number(devRow.uncastledLongWins ?? 0), Number(devRow.uncastledLong ?? 0)),
-      avgCastleMove: round1(devRow.avgCastleMove),
-      avgDevelopedMinors: round1(devRow.avgDevelopedMinors),
-      earlyQueenGames: Number(devRow.earlyQueenGames ?? 0),
-      earlyQueenRate: earlyQRate,
-      earlyQueenWinRate: pct(Number(devRow.earlyQueenWins ?? 0), Number(devRow.earlyQueenGames ?? 0)),
-      avgEval10: devRow.avgEval10 !== null && devRow.avgEval10 !== undefined ? Math.round(Number(devRow.avgEval10)) : null,
-      avgOpeningAcc: round1(devRow.avgOpeningAcc),
+      totalGames: filtered.length,
+      castledCount,
+      castledRate: pct(castledCount, filtered.length),
+      castledWinRate: pct(castledWins, castledCount),
+      uncastledLongWinRate: pct(uncastledLongWins, uncastledLong),
+      avgCastleMove: round1(avg(castleMoves)),
+      avgDevelopedMinors: round1(avg(devMinors)),
+      earlyQueenGames,
+      earlyQueenRate: pct(earlyQueenGames, filtered.length),
+      earlyQueenWinRate: pct(earlyQueenWins, earlyQueenGames),
+      avgEval10: round1(avg(eval10s)),
+      avgOpeningAcc: round1(avg(openAccs)),
     },
     families,
-    treeFen: targetFen,
+    treeFen: treeFenFull,
     treeMoves,
     leaks,
-    studyPlan: studyPlan.slice(0, 5),
+    studyPlan,
   };
 }
 
 export async function getTradesReport(
-  db: PgQueryable,
+  store: GameStore,
   username: string,
   filters: FilterParams,
-  opts: { type?: string; quality?: string; initiator?: string; page?: number; pageSize?: number }
+  opts: { type?: string; quality?: string; initiator?: string; page?: number; pageSize?: number } = {}
 ) {
   const lower = username.toLowerCase();
-  const { where, params } = buildFilterSql(lower, filters);
-  const tFilter = buildFilterSql(lower, filters, "t");
+  const user = await store.getUser(lower);
+  const filtered = getFilteredResults(user, filters);
 
-  const extra: string[] = [];
-  const extraParams: (string | number)[] = [];
-  let idx = tFilter.nextIdx;
+  type EnrichedTrade = TradeEvent & {
+    trade_label: string;
+    opponent_name: string;
+    opponent_rating: number | null;
+    opening_name: string | null;
+  };
 
-  if (opts.type && opts.type !== "all") {
-    extra.push(`t.trade_type = $${idx++}`);
-    extraParams.push(opts.type);
-  }
-  if (opts.quality && opts.quality !== "all") {
-    if (opts.quality === "bad_or_blunder") {
-      extra.push("t.quality IN ('bad', 'blunder')");
-    } else {
-      extra.push(`t.quality = $${idx++}`);
-      extraParams.push(opts.quality);
+  const allTrades: EnrichedTrade[] = [];
+  for (const r of filtered) {
+    const g = r.game;
+    for (const t of r.tradeEvents) {
+      allTrades.push({
+        ...t,
+        trade_label: TRADE_LABELS[t.trade_type] ?? t.trade_type,
+        opponent_name: g.opponent_name,
+        opponent_rating: g.opponent_rating,
+        opening_name: g.opening_name,
+      });
     }
   }
-  if (opts.initiator && opts.initiator !== "all") {
-    extra.push(`t.initiator = $${idx++}`);
-    extraParams.push(opts.initiator);
+
+  let userInitiated = 0;
+  let good = 0;
+  let neutral = 0;
+  let bad = 0;
+  let blunder = 0;
+  let missedSimplifications = 0;
+  const deltas: number[] = [];
+  const userDeltas: number[] = [];
+
+  const typeMap = new Map<
+    TradeType,
+    { count: number; userInitiated: number; good: number; neutral: number; bad: number; wins: number; deltas: number[] }
+  >();
+  const matrixMap = new Map<
+    string,
+    { material_context: string; initiator: string; count: number; deltas: number[]; bad: number; good: number; wins: number }
+  >();
+
+  for (const t of allTrades) {
+    if (t.initiator === "user") {
+      userInitiated++;
+      userDeltas.push(t.eval_delta_cp);
+    }
+    deltas.push(t.eval_delta_cp);
+    if (t.quality === "good") good++;
+    else if (t.quality === "neutral") neutral++;
+    else if (t.quality === "bad") bad++;
+    else if (t.quality === "blunder") blunder++;
+    if (t.trade_type === "missed_simplification") missedSimplifications++;
+
+    let tm = typeMap.get(t.trade_type);
+    if (!tm) {
+      tm = { count: 0, userInitiated: 0, good: 0, neutral: 0, bad: 0, wins: 0, deltas: [] };
+      typeMap.set(t.trade_type, tm);
+    }
+    tm.count++;
+    if (t.initiator === "user") tm.userInitiated++;
+    if (t.quality === "good") tm.good++;
+    else if (t.quality === "neutral") tm.neutral++;
+    else tm.bad++;
+    if (t.game_result === "win") tm.wins++;
+    tm.deltas.push(t.eval_delta_cp);
+
+    const mKey = `${t.material_context}|${t.initiator}`;
+    let mm = matrixMap.get(mKey);
+    if (!mm) {
+      mm = { material_context: t.material_context, initiator: t.initiator, count: 0, deltas: [], bad: 0, good: 0, wins: 0 };
+      matrixMap.set(mKey, mm);
+    }
+    mm.count++;
+    mm.deltas.push(t.eval_delta_cp);
+    if (t.quality === "bad" || t.quality === "blunder") mm.bad++;
+    if (t.quality === "good") mm.good++;
+    if (t.game_result === "win") mm.wins++;
   }
-  const extraSql = extra.length ? `AND ${extra.join(" AND ")}` : "";
 
-  const page = Math.max(1, opts.page ?? 1);
-  const pageSize = Math.min(50, Math.max(5, opts.pageSize ?? 20));
-  const offset = (page - 1) * pageSize;
-  const limitIdx = idx++;
-  const offsetIdx = idx++;
+  const byType = Array.from(typeMap.entries())
+    .map(([trade_type, v]) => ({
+      trade_type,
+      label: TRADE_LABELS[trade_type] ?? trade_type,
+      count: v.count,
+      userInitiated: v.userInitiated,
+      good: v.good,
+      neutral: v.neutral,
+      bad: v.bad,
+      winRate: pct(v.wins, v.count),
+      avgDeltaCp: Math.round(avg(v.deltas) ?? 0),
+    }))
+    .sort((a, b) => b.count - a.count);
 
-  const orderBy =
-    opts.quality === "good"
-      ? "t.eval_delta_cp DESC"
-      : opts.quality === "blunder" || opts.quality === "bad_or_blunder"
-        ? "t.eval_delta_cp ASC"
-        : "t.created_at DESC";
-
-  const [scorecardRes, byTypeRes, matrixRes, totalMatchingRes, eventsRes] = await Promise.all([
-    db.query<Record<string, number | null>>(
-      `SELECT
-        COUNT(*)::int AS total,
-        COALESCE(SUM(CASE WHEN initiator = 'user' AND trade_type != 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS "userInitiated",
-        COALESCE(SUM(CASE WHEN quality = 'good' AND trade_type != 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS good,
-        COALESCE(SUM(CASE WHEN quality = 'neutral' AND trade_type != 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS neutral,
-        COALESCE(SUM(CASE WHEN quality = 'bad' AND trade_type != 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS bad,
-        COALESCE(SUM(CASE WHEN quality = 'blunder' AND trade_type != 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS blunder,
-        COALESCE(SUM(CASE WHEN trade_type = 'missed_simplification' THEN 1 ELSE 0 END), 0)::int AS "missedSimplifications",
-        AVG(CASE WHEN trade_type != 'missed_simplification' THEN eval_delta_cp END) AS "avgDeltaCp",
-        AVG(CASE WHEN initiator = 'user' AND trade_type != 'missed_simplification' THEN eval_delta_cp END) AS "avgUserDeltaCp"
-      FROM trade_events WHERE ${where}`,
-      params
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT
-        trade_type,
-        COUNT(*)::int AS count,
-        COALESCE(SUM(CASE WHEN initiator = 'user' THEN 1 ELSE 0 END), 0)::int AS "userInitiated",
-        COALESCE(SUM(CASE WHEN quality = 'good' THEN 1 ELSE 0 END), 0)::int AS good,
-        COALESCE(SUM(CASE WHEN quality = 'neutral' THEN 1 ELSE 0 END), 0)::int AS neutral,
-        COALESCE(SUM(CASE WHEN quality IN ('bad','blunder') THEN 1 ELSE 0 END), 0)::int AS bad,
-        COALESCE(SUM(CASE WHEN game_result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins,
-        AVG(eval_delta_cp) AS "avgDeltaCp"
-      FROM trade_events
-      WHERE ${where}
-      GROUP BY trade_type
-      ORDER BY count DESC`,
-      params
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT
-        material_context,
-        initiator,
-        COUNT(*)::int AS count,
-        AVG(eval_delta_cp) AS "avgDeltaCp",
-        COALESCE(SUM(CASE WHEN quality IN ('bad','blunder') THEN 1 ELSE 0 END), 0)::int AS "badCount",
-        COALESCE(SUM(CASE WHEN quality = 'good' THEN 1 ELSE 0 END), 0)::int AS "goodCount",
-        COALESCE(SUM(CASE WHEN game_result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins
-      FROM trade_events
-      WHERE ${where} AND trade_type != 'missed_simplification'
-      GROUP BY material_context, initiator`,
-      params
-    ),
-    db.query<{ c: number }>(
-      `SELECT COUNT(*)::int AS c FROM trade_events t WHERE ${tFilter.where} ${extraSql}`,
-      [...tFilter.params, ...extraParams]
-    ),
-    db.query<Record<string, unknown>>(
-      `SELECT t.*, g.opponent_name, g.opponent_rating, g.opening_name
-       FROM trade_events t
-       JOIN games g ON g.id = t.game_id
-       WHERE ${tFilter.where} ${extraSql}
-       ORDER BY ${orderBy}
-       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      [...tFilter.params, ...extraParams, pageSize, offset]
-    ),
-  ]);
-
-  const scorecard = scorecardRes.rows[0] ?? {};
-  const byType = byTypeRes.rows.map((r) => ({
-    trade_type: String(r.trade_type) as TradeType,
-    label: TRADE_LABELS[String(r.trade_type) as TradeType] ?? String(r.trade_type),
-    count: Number(r.count ?? 0),
-    userInitiated: Number(r.userInitiated ?? 0),
-    good: Number(r.good ?? 0),
-    neutral: Number(r.neutral ?? 0),
-    bad: Number(r.bad ?? 0),
-    winRate: pct(Number(r.wins ?? 0), Number(r.count ?? 0)),
-    avgDeltaCp: Math.round(Number(r.avgDeltaCp ?? 0)),
+  const matrix = Array.from(matrixMap.values()).map((m) => ({
+    material_context: m.material_context,
+    initiator: m.initiator,
+    count: m.count,
+    avgDeltaCp: Math.round(avg(m.deltas) ?? 0),
+    badRate: pct(m.bad, m.count),
+    goodRate: pct(m.good, m.count),
+    winRate: pct(m.wins, m.count),
   }));
-
-  const matrix = matrixRes.rows.map((m) => ({
-    material_context: String(m.material_context),
-    initiator: String(m.initiator),
-    count: Number(m.count ?? 0),
-    avgDeltaCp: Math.round(Number(m.avgDeltaCp ?? 0)),
-    badRate: pct(Number(m.badCount ?? 0), Number(m.count ?? 0)),
-    goodRate: pct(Number(m.goodCount ?? 0), Number(m.count ?? 0)),
-    winRate: pct(Number(m.wins ?? 0), Number(m.count ?? 0)),
-  }));
-
-  const queenStats = byType.find((t) => t.trade_type === "queen_trade");
-  const missedSimpCount = Number(scorecard.missedSimplifications ?? 0);
 
   const insights: string[] = [];
-  if (queenStats && queenStats.count >= 5) {
-    insights.push(
-      `Queen trades (${queenStats.count} games): average eval swing ${(queenStats.avgDeltaCp / 100).toFixed(2)} pawns, ${queenStats.winRate}% winrate.`
-    );
+  const worstType = byType.find((b) => b.count >= 3 && b.avgDeltaCp < -30);
+  if (worstType) {
+    insights.push(`${worstType.label} average ${worstType.avgDeltaCp} cp across ${worstType.count} exchanges.`);
   }
-  const bForN = byType.find((t) => t.trade_type === "bishop_for_knight");
-  const nForB = byType.find((t) => t.trade_type === "knight_for_bishop");
-  if (bForN && nForB) {
-    insights.push(
-      `Minor piece preference: B→N averages ${(bForN.avgDeltaCp / 100).toFixed(2)} (${bForN.count}x) vs N→B averaging ${(nForB.avgDeltaCp / 100).toFixed(2)} (${nForB.count}x).`
-    );
-  }
-  if (missedSimpCount > 0) {
-    insights.push(
-      `You missed ${missedSimpCount} simplification opportunity${missedSimpCount === 1 ? "" : "ies"} when up ≥ +2 material—trading pieces while ahead reduces counterplay.`
-    );
-  }
-  const aheadUser = matrix.find((m) => m.material_context === "ahead" && m.initiator === "user");
-  const behindUser = matrix.find((m) => m.material_context === "behind" && m.initiator === "user");
-  if (aheadUser && behindUser) {
-    insights.push(
-      `When behind in material, your initiated trades average ${(behindUser.avgDeltaCp / 100).toFixed(2)} (${behindUser.badRate}% bad) vs ${(aheadUser.avgDeltaCp / 100).toFixed(2)} when ahead. Avoid trading pieces when you are down material!`
-    );
+  if (missedSimplifications >= 2) {
+    insights.push(`You missed ${missedSimplifications} winning simplifications while ahead in material.`);
   }
 
-  const totalMatching = totalMatchingRes.rows[0]?.c ?? 0;
+  const matchingEvents = allTrades
+    .filter((t) => {
+      if (opts.type && opts.type !== "all" && t.trade_type !== opts.type) return false;
+      if (opts.initiator && opts.initiator !== "all" && t.initiator !== opts.initiator) return false;
+      if (opts.quality && opts.quality !== "all") {
+        if (opts.quality === "bad_or_blunder") {
+          if (t.quality !== "bad" && t.quality !== "blunder") return false;
+        } else if (t.quality !== opts.quality) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => a.eval_delta_cp - b.eval_delta_cp || b.created_at - a.created_at);
+
+  const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
+  const total = matchingEvents.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
 
   return {
     scorecard: {
-      total: Number(scorecard.total ?? 0),
-      userInitiated: Number(scorecard.userInitiated ?? 0),
-      good: Number(scorecard.good ?? 0),
-      neutral: Number(scorecard.neutral ?? 0),
-      bad: Number(scorecard.bad ?? 0),
-      blunder: Number(scorecard.blunder ?? 0),
-      missedSimplifications: missedSimpCount,
-      avgDeltaCp: Math.round(Number(scorecard.avgDeltaCp ?? 0)),
-      avgUserDeltaCp: Math.round(Number(scorecard.avgUserDeltaCp ?? 0)),
+      total: allTrades.length,
+      userInitiated,
+      good,
+      neutral,
+      bad,
+      blunder,
+      missedSimplifications,
+      avgDeltaCp: Math.round(avg(deltas) ?? 0),
+      avgUserDeltaCp: Math.round(avg(userDeltas) ?? 0),
     },
     byType,
     matrix,
     insights,
-    events: eventsRes.rows.map((e) => ({
-      ...e,
-      trade_label: TRADE_LABELS[String(e.trade_type) as TradeType] ?? String(e.trade_type),
-    })),
-    pagination: {
-      page,
-      pageSize,
-      total: totalMatching,
-      totalPages: Math.max(1, Math.ceil(totalMatching / pageSize)),
-    },
+    events: matchingEvents.slice((page - 1) * pageSize, page * pageSize),
+    pagination: { page, pageSize, total, totalPages },
   };
 }
 
 export async function getGamesList(
-  db: PgQueryable,
+  store: GameStore,
   username: string,
   filters: FilterParams,
   opts: {
@@ -1713,188 +1530,159 @@ export async function getGamesList(
     sort?: string;
     page?: number;
     pageSize?: number;
-  }
+  } = {}
 ) {
   const lower = username.toLowerCase();
-  const { where, params, nextIdx } = buildFilterSql(lower, filters);
-  const extra: string[] = [];
-  const extraParams: (string | number)[] = [];
-  let idx = nextIdx;
+  const user = await store.getUser(lower);
+  let games = getFilteredResults(user, filters).map((r) => r.game);
 
   if (opts.result && opts.result !== "all") {
-    extra.push(`result = $${idx++}`);
-    extraParams.push(opts.result);
+    games = games.filter((g) => g.result === opts.result);
   }
   if (opts.status && opts.status !== "all") {
-    extra.push(`status = $${idx++}`);
-    extraParams.push(opts.status);
+    games = games.filter((g) => g.status === opts.status);
   }
   if (opts.analyzed === "yes") {
-    extra.push("has_analysis >= 1");
+    games = games.filter((g) => g.has_analysis >= 1);
   } else if (opts.analyzed === "no") {
-    extra.push("has_analysis = 0");
+    games = games.filter((g) => g.has_analysis === 0);
   }
   if (opts.search && opts.search.trim()) {
-    const q = `%${escapeLike(opts.search.trim().slice(0, 80))}%`;
-    const pIdx = idx++;
-    extra.push(
-      `(opponent_name ILIKE $${pIdx} ESCAPE '\\' OR opening_name ILIKE $${pIdx} ESCAPE '\\' OR opening_eco ILIKE $${pIdx} ESCAPE '\\' OR id ILIKE $${pIdx} ESCAPE '\\')`
+    const q = opts.search.trim().toLowerCase();
+    games = games.filter(
+      (g) =>
+        g.opponent_name.toLowerCase().includes(q) ||
+        (g.opening_name ?? "").toLowerCase().includes(q) ||
+        (g.opening_eco ?? "").toLowerCase().includes(q) ||
+        g.id.toLowerCase().includes(q)
     );
-    extraParams.push(q);
   }
 
-  const extraSql = extra.length ? `AND ${extra.join(" AND ")}` : "";
-  const page = Math.max(1, opts.page ?? 1);
-  const pageSize = Math.min(100, Math.max(10, opts.pageSize ?? 25));
-  const offset = (page - 1) * pageSize;
-  const limitIdx = idx++;
-  const offsetIdx = idx++;
-
-  let orderBy = "created_at DESC";
   switch (opts.sort) {
     case "oldest":
-      orderBy = "created_at ASC";
+      games.sort((a, b) => a.created_at - b.created_at);
       break;
     case "accuracy_desc":
-      orderBy = "(has_analysis >= 1) DESC, user_accuracy DESC NULLS LAST";
+      games.sort((a, b) => (b.user_accuracy ?? -1) - (a.user_accuracy ?? -1));
       break;
     case "accuracy_asc":
-      orderBy = "(has_analysis >= 1) DESC, user_accuracy ASC NULLS LAST";
+      games.sort((a, b) => (a.user_accuracy ?? 999) - (b.user_accuracy ?? 999));
       break;
     case "blunders_desc":
-      orderBy = "blunders DESC, created_at DESC";
+      games.sort((a, b) => b.blunders - a.blunders || b.created_at - a.created_at);
       break;
     case "rating_desc":
-      orderBy = "opponent_rating DESC NULLS LAST, created_at DESC";
+      games.sort((a, b) => (b.user_rating ?? -1) - (a.user_rating ?? -1));
+      break;
+    default:
+      games.sort((a, b) => b.created_at - a.created_at);
       break;
   }
 
-  const [totalRes, gamesRes] = await Promise.all([
-    db.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM games WHERE ${where} ${extraSql}`, [
-      ...params,
-      ...extraParams,
-    ]),
-    db.query(
-      `SELECT id, rated, speed, perf, created_at, status, user_color, result,
-              user_rating, user_rating_diff, opponent_name, opponent_rating,
-              opening_eco, opening_name, clock_initial, clock_increment, ply_count,
-              has_analysis, user_accuracy, opponent_accuracy, user_acpl,
-              opening_accuracy, middlegame_accuracy, endgame_accuracy,
-              estimated_rating, inaccuracies, mistakes, blunders, misses, brilliants, greats,
-              books, bests, excellents, goods,
-              loss_reason, loss_phase, turning_point_ply, max_advantage_cp, time_trouble_blunders
-       FROM games
-       WHERE ${where} ${extraSql}
-       ORDER BY ${orderBy}
-       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      [...params, ...extraParams, pageSize, offset]
-    ),
-  ]);
-
-  const total = totalRes.rows[0]?.c ?? 0;
+  const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 30));
+  const total = games.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
+  const slice = games.slice((page - 1) * pageSize, page * pageSize);
 
   return {
-    games: gamesRes.rows,
+    games: slice.map(toGameSummary),
     pagination: {
       page,
       pageSize,
       total,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      totalPages,
+      hasMoreOnLichess: user?.hasMoreOnLichess ?? false,
     },
   };
 }
 
-export async function getGameDetail(db: PgQueryable, gameId: string) {
-  const [gameRes, patternsRes, tradesRes] = await Promise.all([
-    db.query<
-      Omit<GameRow, "raw_json"> & {
-        white_player: unknown;
-        black_player: unknown;
+export async function getGameDetail(store: GameStore, gameId: string) {
+  const entry = await store.getGame(gameId);
+  if (!entry) return null;
+
+  const { result, raw } = entry;
+  const g = result.game;
+  const analyzed: AnalyzedGamePayload = result.analyzed;
+
+  const whitePlayer = raw?.players?.white
+    ? {
+        user: raw.players.white.user ? { name: raw.players.white.user.name } : undefined,
+        rating: raw.players.white.rating,
+        ratingDiff: raw.players.white.ratingDiff,
       }
-    >(
-      `SELECT id, username_lower, rated, variant, speed, perf, created_at, last_move_at, status,
-              user_color, result, user_rating, user_rating_diff, opponent_name, opponent_rating,
-              opening_eco, opening_name, opening_ply, clock_initial, clock_increment, ply_count,
-              has_analysis, user_accuracy, opponent_accuracy, user_acpl,
-              opening_accuracy, middlegame_accuracy, endgame_accuracy, estimated_rating,
-              inaccuracies, mistakes, blunders, misses, brilliants, greats,
-              loss_reason, loss_phase, turning_point_ply, max_advantage_cp, eval_at_move10_cp,
-              castled_move, developed_minors_m10, early_queen_move, time_trouble_blunders,
-              analyzed_json,
-              raw_json->'players'->'white' AS white_player,
-              raw_json->'players'->'black' AS black_player
-       FROM games WHERE id = $1`,
-      [gameId]
-    ),
-    db.query<Record<string, unknown>>("SELECT * FROM pattern_events WHERE game_id = $1 ORDER BY ply ASC", [gameId]),
-    db.query<Record<string, unknown>>("SELECT * FROM trade_events WHERE game_id = $1 ORDER BY ply ASC", [gameId]),
-  ]);
+    : g.user_color === "white"
+      ? { user: { name: g.username_lower }, rating: g.user_rating ?? undefined, ratingDiff: g.user_rating_diff ?? undefined }
+      : { user: { name: g.opponent_name }, rating: g.opponent_rating ?? undefined };
 
-  const row = gameRes.rows[0];
-  if (!row) return null;
-
-  const analyzed = (
-    typeof row.analyzed_json === "string" ? JSON.parse(row.analyzed_json) : row.analyzed_json
-  ) as AnalyzedGamePayload;
+  const blackPlayer = raw?.players?.black
+    ? {
+        user: raw.players.black.user ? { name: raw.players.black.user.name } : undefined,
+        rating: raw.players.black.rating,
+        ratingDiff: raw.players.black.ratingDiff,
+      }
+    : g.user_color === "black"
+      ? { user: { name: g.username_lower }, rating: g.user_rating ?? undefined, ratingDiff: g.user_rating_diff ?? undefined }
+      : { user: { name: g.opponent_name }, rating: g.opponent_rating ?? undefined };
 
   return {
     meta: {
-      id: row.id,
-      username_lower: row.username_lower,
-      rated: Boolean(row.rated),
-      variant: row.variant,
-      speed: row.speed,
-      perf: row.perf,
-      created_at: row.created_at,
-      last_move_at: row.last_move_at,
-      status: row.status,
-      user_color: row.user_color,
-      result: row.result,
-      user_rating: row.user_rating,
-      user_rating_diff: row.user_rating_diff,
-      opponent_name: row.opponent_name,
-      opponent_rating: row.opponent_rating,
-      opening_eco: row.opening_eco,
-      opening_name: row.opening_name,
-      opening_ply: row.opening_ply,
-      clock_initial: row.clock_initial,
-      clock_increment: row.clock_increment,
-      ply_count: row.ply_count,
-      has_analysis: row.has_analysis >= 1,
-      user_accuracy: row.user_accuracy,
-      opponent_accuracy: row.opponent_accuracy,
-      user_acpl: row.user_acpl,
-      opening_accuracy: row.opening_accuracy,
-      middlegame_accuracy: row.middlegame_accuracy,
-      endgame_accuracy: row.endgame_accuracy,
-      estimated_rating: row.estimated_rating,
-      inaccuracies: row.inaccuracies,
-      mistakes: row.mistakes,
-      blunders: row.blunders,
-      misses: row.misses,
-      brilliants: row.brilliants,
-      greats: row.greats,
-      loss_reason: row.loss_reason,
-      loss_reason_label: row.loss_reason ? LOSS_REASON_LABELS[row.loss_reason] ?? row.loss_reason : null,
-      loss_phase: row.loss_phase,
-      turning_point_ply: row.turning_point_ply,
-      max_advantage_cp: row.max_advantage_cp,
-      eval_at_move10_cp: row.eval_at_move10_cp,
-      castled_move: row.castled_move,
-      developed_minors_m10: row.developed_minors_m10,
-      early_queen_move: row.early_queen_move,
-      time_trouble_blunders: row.time_trouble_blunders,
-      whitePlayer: row.white_player,
-      blackPlayer: row.black_player,
+      id: g.id,
+      username_lower: g.username_lower,
+      rated: g.rated === 1,
+      variant: g.variant,
+      speed: g.speed,
+      perf: g.perf,
+      created_at: g.created_at,
+      last_move_at: g.last_move_at,
+      status: g.status,
+      user_color: g.user_color,
+      result: g.result,
+      user_rating: g.user_rating,
+      user_rating_diff: g.user_rating_diff,
+      opponent_name: g.opponent_name,
+      opponent_rating: g.opponent_rating,
+      opening_eco: g.opening_eco,
+      opening_name: g.opening_name,
+      opening_ply: g.opening_ply,
+      clock_initial: g.clock_initial,
+      clock_increment: g.clock_increment,
+      ply_count: g.ply_count,
+      has_analysis: g.has_analysis >= 1,
+      user_accuracy: g.user_accuracy,
+      opponent_accuracy: g.opponent_accuracy,
+      user_acpl: g.user_acpl,
+      opening_accuracy: g.opening_accuracy,
+      middlegame_accuracy: g.middlegame_accuracy,
+      endgame_accuracy: g.endgame_accuracy,
+      estimated_rating: g.estimated_rating,
+      inaccuracies: g.inaccuracies,
+      mistakes: g.mistakes,
+      blunders: g.blunders,
+      misses: g.misses,
+      brilliants: g.brilliants,
+      greats: g.greats,
+      loss_reason: g.loss_reason,
+      loss_reason_label: g.loss_reason ? LOSS_REASON_LABELS[g.loss_reason] ?? g.loss_reason : null,
+      loss_phase: g.loss_phase,
+      turning_point_ply: g.turning_point_ply,
+      max_advantage_cp: g.max_advantage_cp,
+      eval_at_move10_cp: g.eval_at_move10_cp,
+      castled_move: g.castled_move,
+      developed_minors_m10: g.developed_minors_m10,
+      early_queen_move: g.early_queen_move,
+      time_trouble_blunders: g.time_trouble_blunders,
+      whitePlayer,
+      blackPlayer,
     },
     analyzed,
-    patterns: patternsRes.rows.map((p) => ({
+    patterns: result.patternEvents.map((p) => ({
       ...p,
-      label: PATTERN_META[p.pattern_type as PatternType]?.label ?? p.pattern_type,
+      label: PATTERN_META[p.pattern_type]?.label ?? p.pattern_type,
     })),
-    trades: tradesRes.rows.map((t) => ({
+    trades: result.tradeEvents.map((t) => ({
       ...t,
-      trade_label: TRADE_LABELS[t.trade_type as TradeType] ?? t.trade_type,
+      trade_label: TRADE_LABELS[t.trade_type] ?? t.trade_type,
     })),
   };
 }

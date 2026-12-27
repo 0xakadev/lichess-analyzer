@@ -2,20 +2,22 @@
 
 import React from "react";
 import { AlertCircle, CheckCircle2, Loader2, X } from "lucide-react";
-import { useApp } from "@/lib/context";
+import { useSync } from "@/lib/context";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 
 export function SyncBanner() {
-  const { syncState, syncNotice, dismissSyncNotice, triggerSync, cancelSync } = useApp();
+  const { syncState, syncNotice, dismissSyncNotice, triggerSync, cancelSync } = useSync();
 
   if (syncState?.status === "running") {
     const total = syncState.totalExpected;
     const pct =
-      syncState.mode === "full" && total && total > 0
-        ? Math.min(99, Math.max(4, Math.round((syncState.fetchedCount / total) * 100)))
-        : 45;
-    const dbCount = syncState.totalInDb ?? syncState.analyzedCount ?? 0;
+      total && total > 0
+        ? Math.min(99, Math.max(6, Math.round((syncState.fetchedCount / total) * 100)))
+        : syncState.fetchedCount > 0
+          ? 70
+          : 20;
+    const cachedCount = syncState.totalInDb ?? syncState.analyzedCount ?? 0;
 
     return (
       <div
@@ -32,9 +34,9 @@ export function SyncBanner() {
                   `${syncState.mode === "full" ? "Full sync" : "Checking for new games"} for ${syncState.username}...`}
               </span>
               <span className="text-muted-foreground tabular-nums font-mono text-[11px]">
-                {syncState.fetchedCount > 0 ? `${syncState.fetchedCount} checked · ` : ""}
-                {dbCount} in DB
-                {syncState.totalExpected ? ` · ~${syncState.totalExpected} on Lichess` : ""}
+                {syncState.fetchedCount > 0 ? `${syncState.fetchedCount} fetched · ` : ""}
+                {cachedCount} cached
+                {syncState.totalExpected ? ` · target ${syncState.totalExpected}` : ""}
               </span>
             </div>
             <Progress value={pct} />

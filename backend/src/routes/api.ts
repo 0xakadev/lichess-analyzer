@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
@@ -13,16 +13,8 @@ import {
   getTradesReport,
 } from "../analyzer/aggregator";
 import { analyzeGame } from "../analyzer/gameAnalyzer";
-import type { FilterParams, LichessGameRaw } from "../analyzer/types";
-import { getPool, type PgPool } from "../db/postgres";
-import {
-  getCachedCloudEval,
-  getGameRowById,
-  reanalyzeStoredGames,
-  setCachedCloudEval,
-  upsertAnalyzedGame,
-} from "../db/queries";
-import { fetchCloudEval } from "../lichess/client";
+import type { FilterParams } from "../analyzer/types";
+import { fetchCloudEval, fetchSingleGame } from "../lichess/client";
 import {
   createBodyLimitMiddleware,
   createRateLimiter,
@@ -41,36 +33,93 @@ import {
   JsonResponseCache,
   ResponseCache,
 } from "../services/cache";
-import { cancelSync, getSyncState, startSync, subscribeSync } from "../services/syncService";
+import { getGameStore, type GameStore } from "../services/gameStore";
+import {
+  cancelSync,
+  ensureGamesForPage,
+  ensureInitialGames,
+  fetchAndAnalyzeSingleGame,
+  getSyncState,
+  startSync,
+  subscribeSync,
+} from "../services/syncService";
 
 const ALLOWED_SPEEDS = new Set(["all", "ultraBullet", "bullet", "blitz", "rapid", "classical", "correspondence"]);
 const ALLOWED_COLORS = new Set(["all", "white", "black"]);
+
+function parsePositiveTimestamp(raw: string | null): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.floor(n);
+}
 
 function parseFilters(url: URL): FilterParams {
   const speedRaw = url.searchParams.get("speed") || "all";
   const colorRaw = url.searchParams.get("color") || "all";
   const daysRaw = url.searchParams.get("days");
   const days = daysRaw && daysRaw !== "all" ? parseInt(daysRaw, 10) : null;
+  const since = parsePositiveTimestamp(url.searchParams.get("since"));
+  const until = parsePositiveTimestamp(url.searchParams.get("until"));
+
   return {
     speed: ALLOWED_SPEEDS.has(speedRaw) ? speedRaw : "all",
     color: ALLOWED_COLORS.has(colorRaw) ? colorRaw : "all",
     days: days && !Number.isNaN(days) && days > 0 && days <= 3650 ? days : null,
+    since,
+    until,
   };
 }
 
+/**
+ * Build a canonical cache key from parsed/validated filters + known extra params only,
+ * preventing cache fragmentation from parameter order or unknown query params.
+ */
+function canonicalCacheKey(
+  lower: string,
+  endpoint: string,
+  filters: FilterParams,
+  extra: Record<string, string | number | null | undefined> = {}
+): string {
+  const parts = [
+    `s=${filters.speed ?? "all"}`,
+    `c=${filters.color ?? "all"}`,
+    `d=${filters.days ?? "all"}`,
+    `from=${filters.since ?? ""}`,
+    `to=${filters.until ?? ""}`,
+  ];
+  for (const k of Object.keys(extra).sort()) {
+    const v = extra[k];
+    if (v !== undefined && v !== null && v !== "") {
+      parts.push(`${k}=${v}`);
+    }
+  }
+  return `${lower}:${endpoint}?${parts.join("&")}|v=${getUserCacheVersion(lower)}`;
+}
+
 export interface ApiOptions {
-  pool?: PgPool;
+  store?: GameStore;
   readRateLimit?: number;
   writeRateLimit?: number;
   disableRateLimit?: boolean;
+  /** Disable auto-fetching 30 games from Lichess on empty cache (useful in unit tests) */
+  disableAutoFetch?: boolean;
 }
 
 export function createApiRoutes(opts: ApiOptions = {}): Hono {
   const api = new Hono();
-  const db = () => opts.pool ?? getPool();
+  const store = () => opts.store ?? getGameStore();
   const jsonCache = new JsonResponseCache(60_000, 250);
   const cloudEvalMemCache = new ResponseCache(10 * 60_000, 500);
   const compressMiddleware = compress();
+
+  const maybeEnsureInitial = async (username: string, filters: FilterParams) => {
+    if (opts.disableAutoFetch) return;
+    await ensureInitialGames(store(), username, {
+      since: filters.since,
+      until: filters.until,
+    });
+  };
 
   api.use("*", async (c, next) => {
     if (c.req.path.endsWith("/sync/events")) {
@@ -95,7 +144,6 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
       if (c.req.method === "POST") return writeLimiter(c, next);
       return readLimiter(c, next);
     });
-    api.use("/users/:username/reanalyze", writeLimiter);
     api.use("/games/:id/analysis", writeLimiter);
     api.use("*", async (c, next) => {
       if (c.req.path.endsWith("/sync/events") || c.req.path.endsWith("/health")) {
@@ -105,17 +153,14 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     });
   }
 
-  api.get("/health", async (c) => {
-    const pool = db();
-    const [gRes, uRes] = await Promise.all([
-      pool.query<{ c: number }>("SELECT COUNT(*)::int AS c FROM games"),
-      pool.query<{ c: number }>("SELECT COUNT(*)::int AS c FROM users"),
-    ]);
+  api.get("/health", (c) => {
+    const stats = store().getStats();
     return c.json({
       ok: true,
-      database: "postgresql",
-      games: gRes.rows[0]?.c ?? 0,
-      users: uRes.rows[0]?.c ?? 0,
+      storage: stats.storage,
+      redisConnected: stats.redisConnected,
+      users: stats.cachedUsers,
+      games: stats.cachedGames,
       time: Date.now(),
     });
   });
@@ -126,13 +171,23 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
       return c.json({ error: "Invalid Lichess username (must be 2-30 alphanumeric, _ or - characters)" }, 400);
     }
     let full = false;
+    let since: number | null = null;
+    let until: number | null = null;
+    let maxGames: number | undefined;
     try {
       const body = await c.req.json();
       full = Boolean(body?.full);
+      if (typeof body?.since === "number" && body.since > 0) since = Math.floor(body.since);
+      if (typeof body?.until === "number" && body.until > 0) until = Math.floor(body.until);
+      if (typeof body?.maxGames === "number" && body.maxGames > 0) maxGames = Math.floor(body.maxGames);
     } catch {
       full = c.req.query("full") === "true";
+      since = parsePositiveTimestamp(c.req.query("since") ?? null);
+      until = parsePositiveTimestamp(c.req.query("until") ?? null);
+      const mg = Number(c.req.query("maxGames"));
+      if (Number.isFinite(mg) && mg > 0) maxGames = Math.floor(mg);
     }
-    const result = await startSync(db(), username, { full });
+    const result = await startSync(store(), username, { full, since, until, maxGames });
     if ("busy" in result) {
       return c.json({ error: result.error }, 429);
     }
@@ -146,34 +201,24 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     }
     const cancelled = cancelSync(username);
     if (cancelled) return c.json(cancelled);
-    return c.json(await getSyncState(db(), username));
-  });
-
-  api.post("/users/:username/reanalyze", async (c) => {
-    const username = validateUsername(c.req.param("username"));
-    if (!username) {
-      return c.json({ error: "Invalid Lichess username (must be 2-30 alphanumeric, _ or - characters)" }, 400);
-    }
-    const reanalyzedCount = await reanalyzeStoredGames(db(), { username });
-    invalidateUserCache(username);
-    return c.json({ ok: true, username, reanalyzedCount });
+    return c.json(await getSyncState(store(), username));
   });
 
   api.get("/users/:username/sync/status", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
-    return c.json(await getSyncState(db(), username));
+    return c.json(await getSyncState(store(), username));
   });
 
   api.get("/users/:username/sync/events", async (c) => {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
-    const pool = db();
+    const st = store();
     c.header("Cache-Control", "no-cache, no-transform");
     c.header("X-Accel-Buffering", "no");
     c.header("Connection", "keep-alive");
     return streamSSE(c, async (stream) => {
-      const initial = await getSyncState(pool, username);
+      const initial = await getSyncState(st, username);
       await stream.writeSSE({ event: "sync", data: JSON.stringify(initial) });
 
       let closed = false;
@@ -201,11 +246,10 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
-    const url = new URL(c.req.url);
-    const key = `${lower}:overview?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
-    const entry = await jsonCache.getOrCompute(key, () =>
-      getOverview(db(), username, parseFilters(url))
-    );
+    const filters = parseFilters(new URL(c.req.url));
+    await maybeEnsureInitial(username, filters);
+    const key = canonicalCacheKey(lower, "overview", filters);
+    const entry = await jsonCache.getOrCompute(key, () => getOverview(store(), username, filters));
     return jsonCache.toResponse(c, entry!);
   });
 
@@ -213,11 +257,10 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
-    const url = new URL(c.req.url);
-    const key = `${lower}:reports?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
-    const entry = await jsonCache.getOrCompute(key, () =>
-      getTimeControlReports(db(), username, parseFilters(url))
-    );
+    const filters = parseFilters(new URL(c.req.url));
+    await maybeEnsureInitial(username, filters);
+    const key = canonicalCacheKey(lower, "reports", filters);
+    const entry = await jsonCache.getOrCompute(key, () => getTimeControlReports(store(), username, filters));
     return jsonCache.toResponse(c, entry!);
   });
 
@@ -226,14 +269,15 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${lower}:losses?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const filters = parseFilters(url);
+    await maybeEnsureInitial(username, filters);
+    const reason = url.searchParams.get("reason") || "all";
+    const phase = url.searchParams.get("phase") || "all";
+    const page = parseInt(url.searchParams.get("page") || "1", 10) || 1;
+    const pageSize = parseInt(url.searchParams.get("pageSize") || "20", 10) || 20;
+    const key = canonicalCacheKey(lower, "losses", filters, { reason, phase, page, pageSize });
     const entry = await jsonCache.getOrCompute(key, () =>
-      getLossesReport(db(), username, parseFilters(url), {
-        reason: url.searchParams.get("reason") || "all",
-        phase: url.searchParams.get("phase") || "all",
-        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-        pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
-      })
+      getLossesReport(store(), username, filters, { reason, phase, page, pageSize })
     );
     return jsonCache.toResponse(c, entry!);
   });
@@ -242,11 +286,10 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     const username = validateUsername(c.req.param("username"));
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
-    const url = new URL(c.req.url);
-    const key = `${lower}:patterns?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
-    const entry = await jsonCache.getOrCompute(key, () =>
-      getPatternsReport(db(), username, parseFilters(url))
-    );
+    const filters = parseFilters(new URL(c.req.url));
+    await maybeEnsureInitial(username, filters);
+    const key = canonicalCacheKey(lower, "patterns", filters);
+    const entry = await jsonCache.getOrCompute(key, () => getPatternsReport(store(), username, filters));
     return jsonCache.toResponse(c, entry!);
   });
 
@@ -255,19 +298,19 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const filters = parseFilters(url);
-    const sideParam = url.searchParams.get("side") || (filters.color === "black" ? "black" : "white");
-    const color = sideParam === "black" ? "black" : "white";
     const rawFen = url.searchParams.get("fen");
     let fen: string | undefined;
-    if (rawFen) {
+    if (rawFen && rawFen.trim()) {
       const validFen = validateFenInput(rawFen);
       if (!validFen) return c.json({ error: "Invalid FEN parameter" }, 400);
       fen = validFen;
     }
-    const key = `${lower}:openings?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const filters = parseFilters(url);
+    await maybeEnsureInitial(username, filters);
+    const side = url.searchParams.get("side") === "black" ? "black" : "white";
+    const key = canonicalCacheKey(lower, "openings", filters, { side, fen });
     const entry = await jsonCache.getOrCompute(key, () =>
-      getOpeningsReport(db(), username, filters, color, fen)
+      getOpeningsReport(store(), username, filters, { side, fen })
     );
     return jsonCache.toResponse(c, entry!);
   });
@@ -277,15 +320,16 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${lower}:trades?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const filters = parseFilters(url);
+    await maybeEnsureInitial(username, filters);
+    const type = url.searchParams.get("type") || "all";
+    const quality = url.searchParams.get("quality") || "all";
+    const initiator = url.searchParams.get("initiator") || "all";
+    const page = parseInt(url.searchParams.get("page") || "1", 10) || 1;
+    const pageSize = parseInt(url.searchParams.get("pageSize") || "20", 10) || 20;
+    const key = canonicalCacheKey(lower, "trades", filters, { type, quality, initiator, page, pageSize });
     const entry = await jsonCache.getOrCompute(key, () =>
-      getTradesReport(db(), username, parseFilters(url), {
-        type: url.searchParams.get("type") || "all",
-        quality: url.searchParams.get("quality") || "all",
-        initiator: url.searchParams.get("initiator") || "all",
-        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-        pageSize: parseInt(url.searchParams.get("pageSize") || "20", 10) || 20,
-      })
+      getTradesReport(store(), username, filters, { type, quality, initiator, page, pageSize })
     );
     return jsonCache.toResponse(c, entry!);
   });
@@ -295,16 +339,40 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     if (!username) return c.json({ error: "Invalid username" }, 400);
     const lower = username.toLowerCase();
     const url = new URL(c.req.url);
-    const key = `${lower}:games?${url.searchParams.toString()}|v=${getUserCacheVersion(lower)}`;
+    const filters = parseFilters(url);
+    const result = url.searchParams.get("result") || "all";
+    const status = url.searchParams.get("status") || "all";
+    const analyzed = url.searchParams.get("analyzed") || "all";
+    const search = url.searchParams.get("search") || "";
+    const sort = url.searchParams.get("sort") || "newest";
+    const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(url.searchParams.get("pageSize") || "30", 10) || 30));
+
+    if (!opts.disableAutoFetch) {
+      await ensureGamesForPage(store(), username, page, pageSize, {
+        since: filters.since,
+        until: filters.until,
+      });
+    }
+
+    const key = canonicalCacheKey(lower, "games", filters, {
+      result,
+      status,
+      analyzed,
+      search,
+      sort,
+      page,
+      pageSize,
+    });
     const entry = await jsonCache.getOrCompute(key, () =>
-      getGamesList(db(), username, parseFilters(url), {
-        result: url.searchParams.get("result") || "all",
-        status: url.searchParams.get("status") || "all",
-        analyzed: url.searchParams.get("analyzed") || "all",
-        search: url.searchParams.get("search") || "",
-        sort: url.searchParams.get("sort") || "newest",
-        page: parseInt(url.searchParams.get("page") || "1", 10) || 1,
-        pageSize: parseInt(url.searchParams.get("pageSize") || "25", 10) || 25,
+      getGamesList(store(), username, filters, {
+        result,
+        status,
+        analyzed,
+        search,
+        sort,
+        page,
+        pageSize,
       })
     );
     return jsonCache.toResponse(c, entry!);
@@ -313,8 +381,14 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
   api.get("/games/:id", async (c) => {
     const id = validateGameId(c.req.param("id"));
     if (!id) return c.json({ error: "Invalid game ID" }, 400);
+    const preferredUser = c.req.query("user") || null;
+
+    if (!opts.disableAutoFetch && !(await store().getGame(id))) {
+      await fetchAndAnalyzeSingleGame(store(), id, preferredUser);
+    }
+
     const key = `game:${id}|v=${getGameCacheVersion(id)}`;
-    const entry = await jsonCache.getOrCompute(key, () => getGameDetail(db(), id));
+    const entry = await jsonCache.getOrCompute(key, () => getGameDetail(store(), id));
     if (!entry) return c.json({ error: "Game not found" }, 404);
     return jsonCache.toResponse(c, entry);
   });
@@ -323,10 +397,6 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
     const id = validateGameId(c.req.param("id"));
     if (!id) return c.json({ error: "Invalid game ID" }, 400);
 
-    const pool = db();
-    const row = await getGameRowById(pool, id);
-    if (!row) return c.json({ error: "Game not found" }, 404);
-
     let body: { analysis?: unknown };
     try {
       body = (await c.req.json()) as { analysis?: unknown };
@@ -334,59 +404,75 @@ export function createApiRoutes(opts: ApiOptions = {}): Hono {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    const sanitized = sanitizeSubmittedAnalysis(body?.analysis);
+    const sanitized = sanitizeSubmittedAnalysis(body.analysis);
     if (!sanitized.ok) {
       return c.json({ error: sanitized.error }, 400);
     }
 
-    const raw = JSON.parse(row.raw_json) as LichessGameRaw;
-    raw.analysis = sanitized.data;
+    const st = store();
+    const existing = await st.getGame(id);
+    const raw = existing?.raw ?? (opts.disableAutoFetch ? null : await fetchSingleGame(id));
+    if (!raw) {
+      return c.json({ error: "Game not found" }, 404);
+    }
 
-    const reanalyzed = analyzeGame(raw, row.username_lower, "stockfish");
-    if (!reanalyzed) {
+    const targetUser =
+      existing?.result.game.username_lower ||
+      raw.players?.white?.user?.name ||
+      raw.players?.black?.user?.name ||
+      "Anonymous";
+
+    const updatedRaw = { ...raw, analysis: sanitized.data };
+    const result = analyzeGame(updatedRaw, targetUser, "stockfish");
+    if (!result) {
       return c.json({ error: "Failed to re-analyze game" }, 500);
     }
-
-    await upsertAnalyzedGame(pool, reanalyzed);
+    result.game.has_analysis = 2;
+    await st.saveGame(result, updatedRaw);
     invalidateGameCache(id);
-    invalidateUserCache(row.username_lower);
-    return c.json(await getGameDetail(pool, id));
+    invalidateUserCache(result.game.username_lower);
+
+    const detail = await getGameDetail(st, id);
+    return c.json(detail);
   });
 
-  api.get("/cloud-eval", async (c) => {
-    const rawFen = c.req.query("fen");
-    if (!rawFen) return c.json({ error: "fen query param required" }, 400);
-    const fen = validateFenInput(rawFen);
-    if (!fen) return c.json({ error: "Invalid FEN format" }, 400);
+  const cloudEvalHandler = async (c: Context) => {
+    const fen = validateFenInput(c.req.query("fen") ?? "");
+    if (!fen) return c.json({ error: "Invalid FEN parameter" }, 400);
+    const multiPvRaw = parseInt(c.req.query("multiPv") || "3", 10);
+    const multiPv = Number.isFinite(multiPvRaw) ? Math.min(5, Math.max(1, multiPvRaw)) : 3;
+    const fen4 = fen.split(" ").slice(0, 4).join(" ");
+    const cacheKey = `cloud-eval:${fen4}|${multiPv}`;
 
-    const memCached = cloudEvalMemCache.get<Record<string, unknown> | null>(fen);
-    if (memCached !== undefined) {
-      return c.json({ source: memCached ? "cache" : "none", data: memCached });
-    }
+    const memHit = cloudEvalMemCache.get<{ source: string; data: unknown }>(cacheKey);
+    if (memHit) return c.json(memHit);
 
-    const pool = db();
-    const cached = await getCachedCloudEval(pool, fen);
-    if (cached && Date.now() - cached.fetched_at < 7 * 86400 * 1000) {
-      cloudEvalMemCache.set(fen, cached.response_json);
-      return c.json({ source: "cache", data: cached.response_json });
+    const st = store();
+    const cached = await st.getCloudEval(fen4, multiPv);
+    if (cached) {
+      const resp = { source: "cache", data: cached };
+      cloudEvalMemCache.set(cacheKey, resp);
+      return c.json(resp);
     }
 
     try {
-      const data = await fetchCloudEval(fen, 3);
-      if (!data) {
-        cloudEvalMemCache.set(fen, null, 2 * 60_000);
-        return c.json({ source: "none", data: null }, 200);
+      const live = await fetchCloudEval(fen, multiPv);
+      if (!live) {
+        const noneResp = { source: "none", data: null };
+        cloudEvalMemCache.set(cacheKey, noneResp, 60_000);
+        return c.json(noneResp);
       }
-      await setCachedCloudEval(pool, fen, data);
-      cloudEvalMemCache.set(fen, data);
-      return c.json({ source: "lichess", data });
-    } catch (err) {
-      return c.json(
-        { source: "error", data: null, error: err instanceof Error ? err.message : String(err) },
-        200
-      );
+      await st.setCloudEval(fen4, multiPv, live);
+      const resp = { source: "lichess", data: live };
+      cloudEvalMemCache.set(cacheKey, resp);
+      return c.json(resp);
+    } catch {
+      return c.json({ source: "error", data: null }, 200);
     }
-  });
+  };
+
+  api.get("/cloud-eval", cloudEvalHandler);
+  api.get("/analysis/cloud-eval", cloudEvalHandler);
 
   return api;
 }
@@ -405,9 +491,11 @@ export function createApp(opts: ApiOptions = {}): Hono {
       },
       allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["Content-Type"],
+      maxAge: 600,
     })
   );
 
   app.route("/api", createApiRoutes(opts));
+  app.get("/", (c) => c.json({ name: "lichess-analyzer-api", ok: true }));
   return app;
 }

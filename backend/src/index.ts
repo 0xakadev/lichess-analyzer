@@ -1,28 +1,16 @@
 import { ANALYSIS_ENGINE_VERSION } from "./analyzer/gameAnalyzer";
-import { ensureDbReady } from "./db/postgres";
-import { migrateSqliteToPostgresIfEmpty } from "./db/migrateFromSqlite";
-import { getAppMeta, reanalyzeStoredGames, setAppMeta } from "./db/queries";
 import { createApp } from "./routes/api";
+import { getGameStore } from "./services/gameStore";
 
-const pool = await ensureDbReady();
-await migrateSqliteToPostgresIfEmpty(pool);
+const store = getGameStore();
+await store.connectRedis();
 
-const currentEngineVersion = await getAppMeta(pool, "analysis_engine_version");
-if (currentEngineVersion !== String(ANALYSIS_ENGINE_VERSION)) {
-  const startMs = Date.now();
-  console.log(
-    `[backend] Upgrading stored games to analysis engine v${ANALYSIS_ENGINE_VERSION} (was ${currentEngineVersion ?? "v1"})...`
-  );
-  const count = await reanalyzeStoredGames(pool);
-  await setAppMeta(pool, "analysis_engine_version", String(ANALYSIS_ENGINE_VERSION));
-  console.log(
-    `[backend] Engine v${ANALYSIS_ENGINE_VERSION} re-analysis complete: ${count} games updated in ${Date.now() - startMs}ms.`
-  );
-}
-
-const app = createApp({ pool });
+const app = createApp({ store });
 const port = Number(process.env.PORT || 4000);
-console.log(`[backend] Lichess Analyzer API (PostgreSQL, engine v${ANALYSIS_ENGINE_VERSION}) running on http://127.0.0.1:${port}`);
+const stats = store.getStats();
+console.log(
+  `[backend] Lichess Analyzer API (${stats.storage}, engine v${ANALYSIS_ENGINE_VERSION}) running on http://127.0.0.1:${port}`
+);
 
 export default {
   port,

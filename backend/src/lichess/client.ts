@@ -24,7 +24,12 @@ function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
   return AbortSignal.any([t, signal]);
 }
 
-async function fetchWithRetry(url: string, init: RequestInit, retries = 4): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 4,
+  onRateLimit?: (waitSec: number) => void
+): Promise<Response> {
   let attempt = 0;
   while (true) {
     if (init.signal?.aborted) {
@@ -42,8 +47,9 @@ async function fetchWithRetry(url: string, init: RequestInit, retries = 4): Prom
       const retryAfterSec = Number(res.headers.get("retry-after"));
       const waitMs =
         Number.isFinite(retryAfterSec) && retryAfterSec > 0
-          ? Math.min(60_000, retryAfterSec * 1000)
-          : Math.min(60_000, 1000 * Math.pow(2, attempt + 1));
+          ? Math.min(20_000, retryAfterSec * 1000)
+          : Math.min(20_000, 1500 * Math.pow(2, attempt));
+      onRateLimit?.(Math.ceil(waitMs / 1000));
       await delay(waitMs, init.signal ?? undefined);
       if (init.signal?.aborted) {
         throw new DOMException("Aborted", "AbortError");
@@ -58,10 +64,13 @@ export async function fetchUserProfile(
   username: string,
   signal?: AbortSignal
 ): Promise<Record<string, unknown> | null> {
-  const res = await fetchWithRetry(`${BASE_URL}/api/user/${encodeURIComponent(username)}`, {
+  const t0 = Date.now();
+  const url = `${BASE_URL}/api/user/${encodeURIComponent(username)}`;
+  const res = await fetchWithRetry(url, {
     headers: { Accept: "application/json" },
     signal: combineSignals(15_000, signal),
   });
+  console.log(`[lichess] GET /api/user/${username} -> ${res.status} (${Date.now() - t0}ms)`);
   if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`Lichess profile API error ${res.status} for ${username}`);
@@ -132,6 +141,7 @@ export async function streamUserGames(
     until?: number;
     max?: number;
     onGame: (game: LichessGameRaw) => Promise<void> | void;
+    onRateLimit?: (waitSec: number) => void;
     signal?: AbortSignal;
   }
 ): Promise<number> {
@@ -153,10 +163,36 @@ export async function streamUserGames(
   }
 
   const url = `${BASE_URL}/api/games/user/${encodeURIComponent(username)}?${params.toString()}`;
-  const res = await fetchWithRetry(url, {
-    headers: { Accept: "application/x-ndjson" },
-    signal: opts.signal,
-  });
+  const t0 = Date.now();
+  console.log(`[lichess] Stream start: /api/games/user/${username}?${params.toString()}`);
+
+  // Use a connect timeout only; once streaming begins, the 25s per-chunk idle watchdog protects against stalls
+  // (never kill a healthy 1,000-game stream mid-download!)
+  const connectAbort = new AbortController();
+  const connectTimer = setTimeout(() => connectAbort.abort(), 20_000);
+  const fetchSignal = opts.signal
+    ? AbortSignal.any([opts.signal, connectAbort.signal])
+    : connectAbort.signal;
+
+  let res: Response;
+  try {
+    res = await fetchWithRetry(
+      url,
+      {
+        headers: { Accept: "application/x-ndjson" },
+        signal: fetchSignal,
+      },
+      3,
+      (waitSec) => {
+        console.warn(`[lichess] 429 rate-limited on ${username}; waiting ${waitSec}s...`);
+        opts.onRateLimit?.(waitSec);
+      }
+    );
+  } finally {
+    clearTimeout(connectTimer);
+  }
+
+  console.log(`[lichess] Stream response: ${res.status} for ${username} (${Date.now() - t0}ms)`);
 
   if (res.status === 404) {
     throw new Error(`Lichess user "${username}" not found or games unavailable (404).`);
@@ -173,35 +209,58 @@ export async function streamUserGames(
   let buffer = "";
   let count = 0;
 
-  while (true) {
-    if (opts.signal?.aborted) {
-      await reader.cancel().catch(() => {});
-      break;
+  const readChunkWithWatchdog = async () => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Lichess stream read timed out (25s idle)")), 25_000);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newlineIndex = buffer.indexOf("\n");
-    while (newlineIndex !== -1) {
+  };
+
+  try {
+    while (true) {
       if (opts.signal?.aborted) {
         await reader.cancel().catch(() => {});
-        return count;
+        break;
       }
-      const line = buffer.slice(0, newlineIndex).trim();
-      buffer = buffer.slice(newlineIndex + 1);
-      if (line.length > 0) {
-        try {
-          const parsed = JSON.parse(line) as LichessGameRaw;
-          if (parsed && parsed.id) {
-            await opts.onGame(parsed);
-            count++;
-          }
-        } catch {
-          // Skip malformed lines
+      const { done, value } = await readChunkWithWatchdog();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        if (opts.signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          console.log(`[lichess] Stream done: ${count} games for ${username} in ${Date.now() - t0}ms`);
+  return count;
         }
+        const line = buffer.slice(0, newlineIndex).trim();
+        buffer = buffer.slice(newlineIndex + 1);
+        if (line.length > 0) {
+          try {
+            const parsed = JSON.parse(line) as LichessGameRaw;
+            if (parsed && parsed.id) {
+              await opts.onGame(parsed);
+              count++;
+            }
+          } catch {
+            // Skip malformed lines
+          }
+        }
+        newlineIndex = buffer.indexOf("\n");
       }
-      newlineIndex = buffer.indexOf("\n");
     }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    if (opts.signal?.aborted) return count;
+    // If we already streamed games before an idle stall, return partial cleanly instead of failing
+    if (count > 0) return count;
+    throw err;
   }
 
   if (!opts.signal?.aborted) {
@@ -219,6 +278,7 @@ export async function streamUserGames(
     }
   }
 
+  console.log(`[lichess] Stream done: ${count} games for ${username} in ${Date.now() - t0}ms`);
   return count;
 }
 
@@ -229,63 +289,121 @@ export async function streamUserGamesChunked(
     until?: number;
     createdAt?: number | null;
     totalExpected?: number | null;
+    maxGames?: number;
     concurrency?: number;
     onGame: (game: LichessGameRaw) => Promise<void> | void;
+    onRateLimit?: (waitSec: number) => void;
     signal?: AbortSignal;
   }
 ): Promise<number> {
+  const maxGames = typeof opts.maxGames === "number" && opts.maxGames > 0 ? Math.floor(opts.maxGames) : 1000;
+  const startMs = opts.since && opts.since > 0 ? opts.since : opts.createdAt ?? 0;
+  const endMs = opts.until && opts.until > 0 ? opts.until : Date.now();
+  const spanMs = endMs - startMs;
+
   const canChunk =
-    opts.since === undefined &&
-    typeof opts.createdAt === "number" &&
-    opts.createdAt > 0 &&
-    (opts.totalExpected ?? 0) >= 250;
+    startMs > 0 &&
+    spanMs >= 14 * 86400 * 1000 &&
+    maxGames >= 250 &&
+    ((opts.totalExpected ?? 0) >= 250 || opts.since !== undefined);
 
   if (!canChunk) {
     return streamUserGames(username, {
       since: opts.since,
       until: opts.until,
+      max: maxGames,
       onGame: opts.onGame,
+      onRateLimit: opts.onRateLimit,
       signal: opts.signal,
     });
   }
 
-  const endMs = opts.until ?? Date.now();
-  const chunks = buildTimeChunks(opts.createdAt!, endMs, opts.totalExpected!);
+  const effectiveExpected = Math.min(opts.totalExpected ?? maxGames, maxGames);
+  const chunks = buildTimeChunks(startMs, endMs, effectiveExpected);
   if (chunks.length <= 1) {
     return streamUserGames(username, {
       since: opts.since,
       until: opts.until,
+      max: maxGames,
       onGame: opts.onGame,
+      onRateLimit: opts.onRateLimit,
       signal: opts.signal,
     });
   }
 
+  const internalAbort = new AbortController();
+  const combinedSignal = opts.signal ? AbortSignal.any([opts.signal, internalAbort.signal]) : internalAbort.signal;
+
   const seenIds = new Set<string>();
   let nextIdx = 0;
   let totalCount = 0;
-  const workerCount = Math.min(opts.concurrency ?? 3, chunks.length);
+  // Cap concurrency at 2 to stay within Lichess export rate limits and avoid 429 stalls
+  const workerCount = Math.min(opts.concurrency ?? 2, 2, chunks.length);
 
   const runners = Array.from({ length: workerCount }, async () => {
-    while (!opts.signal?.aborted) {
+    while (!combinedSignal.aborted) {
       const idx = nextIdx++;
       if (idx >= chunks.length) break;
       const chunk = chunks[idx];
+      const remaining = maxGames - totalCount;
+      if (remaining <= 0) {
+        internalAbort.abort();
+        break;
+      }
       await streamUserGames(username, {
         since: chunk.since,
         until: chunk.until,
-        signal: opts.signal,
+        max: remaining,
+        onRateLimit: opts.onRateLimit,
+        signal: combinedSignal,
         onGame: async (game) => {
+          if (combinedSignal.aborted) return;
           if (seenIds.has(game.id)) return;
+          if (totalCount >= maxGames) {
+            internalAbort.abort();
+            return;
+          }
           seenIds.add(game.id);
           totalCount++;
           await opts.onGame(game);
+          if (totalCount >= maxGames) {
+            internalAbort.abort();
+          }
         },
+      }).catch((err) => {
+        if (!combinedSignal.aborted) {
+          // Non-fatal chunk error: continue remaining chunks instead of stalling entire sync
+          console.warn(`[lichess] Chunk ${idx + 1}/${chunks.length} failed:`, err instanceof Error ? err.message : err);
+        }
       });
     }
   });
 
   await Promise.all(runners);
   return totalCount;
+}
+
+export async function fetchSingleGame(
+  gameId: string,
+  signal?: AbortSignal
+): Promise<LichessGameRaw | null> {
+  const params = new URLSearchParams({
+    evals: "true",
+    opening: "true",
+    clocks: "true",
+    accuracy: "true",
+    division: "true",
+  });
+  const url = `${BASE_URL}/game/export/${encodeURIComponent(gameId)}?${params.toString()}`;
+  const res = await fetchWithRetry(url, {
+    headers: { Accept: "application/json" },
+    signal: combineSignals(15_000, signal),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Lichess game export error ${res.status} for ${gameId}`);
+  }
+  return (await res.json()) as LichessGameRaw;
 }
 
 export async function fetchCloudEval(fen: string, multiPv = 3): Promise<Record<string, unknown> | null> {

@@ -7,6 +7,7 @@ import { ReportsClient, type ReportsResponse } from "@/components/pages/ReportsC
 export const metadata: Metadata = {
   title: "Reports",
   description: "Compare Bullet, Blitz, Rapid, and Classical performance, tilt, color splits, and hourly form.",
+  alternates: { canonical: "/reports" },
 };
 
 export default async function ReportsPage({

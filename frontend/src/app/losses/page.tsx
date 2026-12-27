@@ -6,6 +6,7 @@ import { LossesClient, type LossesResponse } from "@/components/pages/LossesClie
 export const metadata: Metadata = {
   title: "Losses",
   description: "Diagnose why you lost games and jump straight to each decisive turning point.",
+  alternates: { canonical: "/losses" },
 };
 
 export default async function LossesPage({

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2,
   ExternalLink,
@@ -15,7 +16,7 @@ import {
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
 import { playChessSound } from "@/lib/chessAudio";
-import { useApp } from "@/lib/context";
+import { useFilters, useSettings } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, PatternEventItem } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
@@ -66,11 +67,10 @@ export function PatternsClient({
   initialTab?: "mistakes" | "missed" | "drills";
   initialType?: string | null;
 }) {
-  const { username, filters, refreshTick, settings } = useApp();
+  const { username, filters, refreshTick } = useFilters();
+  const { settings } = useSettings();
   const [tab, setTab] = useState<"mistakes" | "missed" | "drills">(initialTab);
   const [selectedType, setSelectedType] = useState<string | null>(initialType);
-  const [data, setData] = useState<PatternsResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
 
   const [drillIdx, setDrillIdx] = useState(0);
   const [drillStatus, setDrillStatus] = useState<"solving" | "correct" | "wrong" | "revealed">("solving");
@@ -79,28 +79,23 @@ export function PatternsClient({
   const [drillFenOverride, setDrillFenOverride] = useState<string | null>(null);
   const [drillLastMove, setDrillLastMove] = useState<[string, string] | null>(null);
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    apiGet<PatternsResponse>(`/api/users/${encodeURIComponent(username)}/patterns${filterQuery(filters)}`)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, refreshTick, initialData, currentKey, initialKey]);
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "patterns", filters, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<PatternsResponse>(
+        `/api/users/${encodeURIComponent(username)}/patterns${filterQuery(filters)}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
+
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
 
   const groups = tab === "mistakes" ? data?.mistakes ?? [] : data?.missedPatterns ?? [];
   const activeGroup = groups.find((g) => g.pattern_type === selectedType) ?? groups[0] ?? null;

@@ -1,21 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronLeft, ChevronRight, ExternalLink, Lightbulb } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { useApp } from "@/lib/context";
+import { useFilters } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, TradeEventItem } from "@/lib/types";
 import { TimeControlIcon } from "@/components/chess/ChessComIcon";
@@ -28,6 +19,11 @@ import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ExpandablePanel, PageHeader } from "@/components/ui/expandable-panel";
 import { cn } from "@/lib/utils";
+
+const TradeDeltaChart = dynamic(
+  () => import("@/components/charts/AnalyticsBarCharts").then((m) => m.TradeDeltaChart),
+  { ssr: false, loading: () => <div className="h-[220px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
 
 export interface TradesResponse {
   scorecard: {
@@ -79,20 +75,14 @@ export function TradesClient({
   initialType?: string;
   initialQuality?: string;
 }) {
-  const { username, filters, refreshTick } = useApp();
+  const { username, filters, refreshTick } = useFilters();
   const [type, setType] = useState(initialType);
   const [quality, setQuality] = useState(initialQuality);
   const [initiator, setInitiator] = useState("all");
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<TradesResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
   const [selected, setSelected] = useState<TradeEventItem | null>(initialData?.events?.[0] ?? null);
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialType}:${initialQuality}:all:1:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${type}:${quality}:${initiator}:${page}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
   const isFirstRender = useRef(true);
-
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
@@ -101,35 +91,35 @@ export function TradesClient({
     setPage(1);
   }, [username, filters, type, quality, initiator]);
 
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:${initialType}:${initialQuality}:all:1:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${type}:${quality}:${initiator}:${page}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
+
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "trades", filters, type, quality, initiator, page, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<TradesResponse>(
+        `/api/users/${encodeURIComponent(username)}/trades${filterQuery(filters, {
+          type,
+          quality,
+          initiator,
+          page,
+          pageSize: 15,
+        })}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
+
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
+
   useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
+    if (data?.events) {
+      setSelected(data.events[0] ?? null);
     }
-    let active = true;
-    setLoading(true);
-    apiGet<TradesResponse>(
-      `/api/users/${encodeURIComponent(username)}/trades${filterQuery(filters, {
-        type,
-        quality,
-        initiator,
-        page,
-        pageSize: 15,
-      })}`
-    )
-      .then((res) => {
-        if (active) {
-          setData(res);
-          setSelected(res.events[0] ?? null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, type, quality, initiator, page, refreshTick, initialData, currentKey, initialKey]);
+  }, [data]);
 
   const inspectorArrows: BoardArrow[] = [];
   if (selected) {
@@ -151,54 +141,7 @@ export function TradesClient({
 
   const sc = data?.scorecard;
 
-  const renderDeltaChart = (h: number) => (
-    <div style={{ width: "100%", height: h }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={(data?.byType ?? []).map((t) => ({
-            ...t,
-            deltaPawns: Number((t.avgDeltaCp / 100).toFixed(2)),
-          }))}
-          layout="vertical"
-          margin={{ top: 4, right: 16, bottom: 0, left: 20 }}
-        >
-          <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" horizontal={false} />
-          <XAxis type="number" tick={{ fill: "var(--muted-foreground)", fontSize: 10 }} />
-          <YAxis
-            type="category"
-            dataKey="label"
-            width={128}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
-          />
-          <ReferenceLine x={0} stroke="var(--muted-foreground)" strokeOpacity={0.5} />
-          <Tooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.35 }}
-            contentStyle={{
-              backgroundColor: "var(--popover)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              fontSize: 12,
-              color: "var(--popover-foreground)",
-            }}
-            itemStyle={{ color: "var(--popover-foreground)" }}
-            labelStyle={{ color: "var(--popover-foreground)", fontWeight: 600, marginBottom: 2 }}
-            formatter={(v: unknown, _n, p) => [
-              `${Number(v) >= 0 ? "+" : ""}${v} pawns (${p?.payload?.count ?? 0} trades, ${p?.payload?.winRate ?? 0}% W)`,
-              "Avg Eval Delta",
-            ]}
-          />
-          <Bar dataKey="deltaPawns" radius={[0, 4, 4, 0]} isAnimationActive={false}>
-            {(data?.byType ?? []).map((t) => (
-              <Cell
-                key={t.trade_type}
-                fill={t.avgDeltaCp >= 0 ? "#22c55e" : t.avgDeltaCp >= -60 ? "#f59e0b" : "#ef4444"}
-              />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  const renderDeltaChart = (h: number) => <TradeDeltaChart data={data?.byType ?? []} height={h} />;
 
   return (
     <div>

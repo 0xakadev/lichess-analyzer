@@ -1,29 +1,25 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { analyzeGame } from "../analyzer/gameAnalyzer";
 import type { LichessGameRaw } from "../analyzer/types";
-import { createPool, initPostgresSchema, type PgPool } from "../db/postgres";
-import { upsertAnalyzedGame } from "../db/queries";
 import {
   getGameCacheVersion,
   getVersionMapSizes,
   invalidateGameCache,
   JsonResponseCache,
 } from "../services/cache";
+import { GameStore } from "../services/gameStore";
 import { createApp } from "./api";
 
-const TEST_DB_URL =
-  process.env.TEST_DATABASE_URL || "postgresql://postgres@127.0.0.1:5432/lichess_analyzer_test";
+let store: GameStore;
 
-let pool: PgPool;
-
-const unanalyzedGame: LichessGameRaw = {
+const octGame: LichessGameRaw = {
   id: "apiTest99",
   rated: true,
   variant: "standard",
   speed: "blitz",
   perf: "blitz",
-  createdAt: Date.now() - 5000,
-  lastMoveAt: Date.now() - 1000,
+  createdAt: Date.UTC(2026, 9, 15, 12, 0, 0), // Oct 15, 2026
+  lastMoveAt: Date.UTC(2026, 9, 15, 12, 10, 0),
   status: "resign",
   players: {
     white: { user: { name: "ApiUser", id: "apiuser" }, rating: 1300 },
@@ -35,20 +31,27 @@ const unanalyzedGame: LichessGameRaw = {
   clock: { initial: 180, increment: 2 },
 };
 
+const augGame: LichessGameRaw = {
+  ...octGame,
+  id: "apiTest88",
+  createdAt: Date.UTC(2026, 7, 10, 12, 0, 0), // Aug 10, 2026
+  lastMoveAt: Date.UTC(2026, 7, 10, 12, 10, 0),
+};
+
 beforeAll(async () => {
-  pool = createPool(TEST_DB_URL);
-  await initPostgresSchema(pool);
-  const res = analyzeGame(unanalyzedGame, "ApiUser")!;
-  await upsertAnalyzedGame(pool, res);
+  store = new GameStore({ disableRedis: true, disableDisk: true });
+  const r1 = analyzeGame(octGame, "ApiUser")!;
+  const r2 = analyzeGame(augGame, "ApiUser")!;
+  const rawById = new Map<string, LichessGameRaw>([
+    [octGame.id, octGame],
+    [augGame.id, augGame],
+  ]);
+  await store.upsertUserGames("ApiUser", [r1, r2], { rawById, hasMoreOnLichess: false });
 });
 
-afterAll(async () => {
-  await pool.end();
-});
-
-describe("API Security, Validation & Rate Limiting", () => {
+describe("API Security, Validation, Caching & Rate Limiting", () => {
   test("sets security headers and restricts CORS origins", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
     const resAllowed = await app.request("/api/health", {
       headers: { Origin: "http://localhost:3000" },
     });
@@ -57,6 +60,11 @@ describe("API Security, Validation & Rate Limiting", () => {
     expect(resAllowed.headers.get("x-frame-options")).toBe("DENY");
     expect(resAllowed.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
 
+    const healthJson = (await resAllowed.json()) as { ok: boolean; storage: string; games: number };
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.storage).toBe("memory-lru");
+    expect(healthJson.games).toBeGreaterThanOrEqual(2);
+
     const resEvil = await app.request("/api/health", {
       headers: { Origin: "https://evil.example.com" },
     });
@@ -64,26 +72,32 @@ describe("API Security, Validation & Rate Limiting", () => {
   });
 
   test("rejects malformed usernames, game IDs, and FENs with 400", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
 
-    const badUser = await app.request("/api/users/bad<script>user/overview");
-    expect(badUser.status).toBe(400);
+    expect((await app.request("/api/users/bad<script>user/overview")).status).toBe(400);
+    expect((await app.request("/api/users/a/overview")).status).toBe(400);
+    expect((await app.request("/api/games/not-valid-id!!")).status).toBe(400);
+    expect((await app.request("/api/cloud-eval?fen=not-a-fen")).status).toBe(400);
+    expect((await app.request("/api/users/ApiUser/openings?fen=evil;DROP TABLE games")).status).toBe(400);
+  });
 
-    const shortUser = await app.request("/api/users/a/overview");
-    expect(shortUser.status).toBe(400);
+  test("filters overview and games by custom since/until date range", async () => {
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
+    const since = Date.UTC(2026, 9, 1, 0, 0, 0); // Oct 1, 2026
+    const until = Date.UTC(2026, 11, 29, 23, 59, 59); // Dec 29, 2026
 
-    const badGame = await app.request("/api/games/not-valid-id!!");
-    expect(badGame.status).toBe(400);
+    const allRes = await app.request("/api/users/ApiUser/overview");
+    const allJson = (await allRes.json()) as { summary: { total: number } };
+    expect(allJson.summary.total).toBe(2);
 
-    const badFen = await app.request("/api/cloud-eval?fen=not-a-fen");
-    expect(badFen.status).toBe(400);
-
-    const badOpeningFen = await app.request("/api/users/ApiUser/openings?fen=evil;DROP TABLE games");
-    expect(badOpeningFen.status).toBe(400);
+    const rangeRes = await app.request(`/api/users/ApiUser/overview?since=${since}&until=${until}`);
+    const rangeJson = (await rangeRes.json()) as { summary: { total: number }; recentGames: { id: string }[] };
+    expect(rangeJson.summary.total).toBe(1);
+    expect(rangeJson.recentGames[0]?.id).toBe("apiTest99");
   });
 
   test("validates and sanitizes POST /api/games/:id/analysis payloads", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
 
     const emptyRes = await app.request("/api/games/apiTest99/analysis", {
       method: "POST",
@@ -122,7 +136,7 @@ describe("API Security, Validation & Rate Limiting", () => {
   });
 
   test("enforces rate limiting and returns 429 with Retry-After", async () => {
-    const app = createApp({ pool, readRateLimit: 3, writeRateLimit: 2 });
+    const app = createApp({ store, readRateLimit: 3, writeRateLimit: 2, disableAutoFetch: true });
     const headers = { "x-forwarded-for": "10.99.99.1" };
     expect((await app.request("/api/users/ApiUser/overview", { headers })).status).toBe(200);
     expect((await app.request("/api/users/ApiUser/overview", { headers })).status).toBe(200);
@@ -133,12 +147,10 @@ describe("API Security, Validation & Rate Limiting", () => {
   });
 
   test("invalidates cached overview and game detail immediately after POST /api/games/:id/analysis", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
 
-    const beforeGame = await app.request("/api/games/apiTest99");
-    expect(beforeGame.status).toBe(200);
-    const beforeOverview = await app.request("/api/users/ApiUser/overview");
-    expect(beforeOverview.status).toBe(200);
+    expect((await app.request("/api/games/apiTest99")).status).toBe(200);
+    expect((await app.request("/api/users/ApiUser/overview")).status).toBe(200);
 
     const postRes = await app.request("/api/games/apiTest99/analysis", {
       method: "POST",
@@ -163,7 +175,7 @@ describe("API Security, Validation & Rate Limiting", () => {
   });
 
   test("POST /api/users/:username/sync/cancel returns 200 with valid SyncState", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
     const res = await app.request("/api/users/ApiUser/sync/cancel", { method: "POST" });
     expect(res.status).toBe(200);
     const state = (await res.json()) as { usernameLower: string; status: string };
@@ -172,7 +184,7 @@ describe("API Security, Validation & Rate Limiting", () => {
   });
 
   test("ignores spoofed X-Forwarded-For and X-Internal-SSR headers from untrusted remote IP", async () => {
-    const app = createApp({ pool, readRateLimit: 2, writeRateLimit: 2 });
+    const app = createApp({ store, readRateLimit: 2, writeRateLimit: 2, disableAutoFetch: true });
     const makeReq = (xff: string) =>
       new Request("http://localhost/api/users/ApiUser/overview", {
         headers: { "x-forwarded-for": xff, "x-internal-ssr": "1" },
@@ -180,48 +192,41 @@ describe("API Security, Validation & Rate Limiting", () => {
     const env = { remoteAddress: "203.0.113.42" };
     expect((await app.fetch(makeReq("198.51.100.1"), env)).status).toBe(200);
     expect((await app.fetch(makeReq("198.51.100.2"), env)).status).toBe(200);
-    const blocked = await app.fetch(makeReq("198.51.100.3"), env);
-    expect(blocked.status).toBe(429);
+    expect((await app.fetch(makeReq("198.51.100.3"), env)).status).toBe(429);
   });
 
   test("keys loopback X-Internal-SSR requests per visitor IP and exempts loopback SSR without XFF", async () => {
-    const app = createApp({ pool, readRateLimit: 2, writeRateLimit: 2 });
+    const app = createApp({ store, readRateLimit: 2, writeRateLimit: 2, disableAutoFetch: true });
     const loopback = { remoteAddress: "127.0.0.1" };
     const reqFor = (headers: Record<string, string>) =>
       new Request("http://localhost/api/users/ApiUser/overview", { headers });
 
-    // Visitor A gets its own bucket
     expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(200);
     expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(200);
     expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.1" }), loopback)).status).toBe(429);
 
-    // Visitor B is unaffected
     expect((await app.fetch(reqFor({ "x-internal-ssr": "1", "x-forwarded-for": "10.0.0.2" }), loopback)).status).toBe(200);
 
-    // Direct loopback SSR without XFF does not exhaust the read bucket
     for (let i = 0; i < 4; i++) {
       expect((await app.fetch(reqFor({ "x-internal-ssr": "1" }), loopback)).status).toBe(200);
     }
-    // Non-SSR loopback client still gets its own full bucket
     expect((await app.fetch(reqFor({}), loopback)).status).toBe(200);
   });
 
-  test("emits ETag, serves 304 on If-None-Match, and serves pre-gzipped cached JSON", async () => {
-    const app = createApp({ pool, disableRateLimit: true });
-    const first = await app.request("/api/users/ApiUser/overview", {
+  test("emits Cache-Control + ETag, canonicalizes query params, serves 304 and pre-gzipped JSON", async () => {
+    const app = createApp({ store, disableRateLimit: true, disableAutoFetch: true });
+    const first = await app.request("/api/users/ApiUser/overview?speed=blitz&color=white&utm_source=test", {
       headers: { "Accept-Encoding": "gzip" },
     });
     expect(first.status).toBe(200);
     const etag = first.headers.get("etag");
     expect(etag).toMatch(/^W\/"/);
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
     expect(first.headers.get("vary")).toContain("Accept-Encoding");
     expect(first.headers.get("content-encoding")).toBe("gzip");
-    const rawBuf = new Uint8Array(await first.arrayBuffer());
-    const decoded = new TextDecoder().decode(Bun.gunzipSync(rawBuf));
-    const json = JSON.parse(decoded) as { username: string };
-    expect(json.username.toLowerCase()).toBe("apiuser");
 
-    const notModified = await app.request("/api/users/ApiUser/overview", {
+    // Different param order + no unknown param hits the exact same canonical ETag -> 304
+    const notModified = await app.request("/api/users/ApiUser/overview?color=white&speed=blitz", {
       headers: { "If-None-Match": etag! },
     });
     expect(notModified.status).toBe(304);

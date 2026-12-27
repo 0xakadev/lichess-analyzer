@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Analyze Lichess games with Stockfish review, MultiPV analysis board, and opening explorer.",
     start_url: "/",
     display: "standalone",
-    background_color: "#0a0a0a",
-    theme_color: "#171717",
+    background_color: "#212121",
+    theme_color: "#212121",
     icons: [
       {
         src: "/favicon.ico",

@@ -6,6 +6,7 @@ import { GamesClient, type GamesResponse } from "@/components/pages/GamesClient"
 export const metadata: Metadata = {
   title: "Games",
   description: "Browse, filter, and open any Lichess game for move-by-move Stockfish review.",
+  alternates: { canonical: "/games" },
 };
 
 export default async function GamesPage({

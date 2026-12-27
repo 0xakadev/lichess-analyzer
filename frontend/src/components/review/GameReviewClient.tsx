@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Chess } from "chess.js";
 import {
@@ -22,16 +23,20 @@ import {
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
 import { playChessSound, playMoveAudio } from "@/lib/chessAudio";
-import { useApp } from "@/lib/context";
+import { useSettings } from "@/lib/context";
 import { BADGE_CONFIG, formatClock, formatEvalScore, speedLabel, statusLabel } from "@/lib/format";
 import type { BadgeCounts, GameDetailResponse, MoveClassification, SpecialBadgeType } from "@/lib/types";
 import { ChessBoard, type BoardArrow, type GameEndBanner } from "@/components/chess/ChessBoard";
 import { TimeControlIcon } from "@/components/chess/ChessComIcon";
 import { EvalBar } from "@/components/chess/EvalBar";
 import { MoveBadge, SpecialChessBadge, patternToSpecialBadge } from "@/components/chess/MoveBadge";
-import { EvalGraph } from "@/components/charts/EvalGraph";
 import { CoachPanel } from "@/components/review/CoachPanel";
 import { StockfishClient, type LiveEvalResult } from "@/components/review/StockfishRunner";
+
+const EvalGraph = dynamic(
+  () => import("@/components/charts/EvalGraph").then((m) => m.EvalGraph),
+  { ssr: false, loading: () => <div className="h-[110px] w-full rounded-md bg-muted/40 animate-pulse" /> }
+);
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/ui/expandable-panel";
 import { Button } from "@/components/ui/button";
@@ -62,7 +67,7 @@ export function GameReviewClient({
   initialPly: number | null;
   initialData?: GameDetailResponse | null;
 }) {
-  const { settings, updateSettings, setSettingsOpen } = useApp();
+  const { settings, updateSettings, setSettingsOpen } = useSettings();
   const [data, setData] = useState<GameDetailResponse | null>(initialData);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);

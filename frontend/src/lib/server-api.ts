@@ -33,7 +33,12 @@ export async function resolveServerContext(sp: RawSearchParams = {}): Promise<{
   const spDays = firstParam(sp, "days");
   const days: DaysFilter = spDays === "30" || spDays === "90" || spDays === "365" ? spDays : "all";
 
-  return { username, filters: { speed, color, days } };
+  const fromRaw = firstParam(sp, "from")?.trim();
+  const toRaw = firstParam(sp, "to")?.trim();
+  const from = fromRaw && /^\d{4}-\d{2}-\d{2}$/.test(fromRaw) ? fromRaw : null;
+  const to = toRaw && /^\d{4}-\d{2}-\d{2}$/.test(toRaw) ? toRaw : null;
+
+  return { username, filters: { speed, color, days, from, to } };
 }
 
 export async function fetchBackendServer<T>(

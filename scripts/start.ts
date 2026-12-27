@@ -168,17 +168,6 @@ process.on("SIGINT", () => void shutdown(0));
 process.on("SIGTERM", () => void shutdown(0));
 
 async function main(): Promise<void> {
-  console.log("[supervisor] Starting PostgreSQL...");
-  const pg = Bun.spawn(["bun", "run", "scripts/ensure-postgres.ts", "start"], {
-    cwd: ROOT,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  const pgCode = await pg.exited;
-  if (pgCode !== 0) {
-    process.exit(pgCode);
-  }
-
   if (forceBuild || !existsSync(BUILD_ID_PATH)) {
     console.log(
       forceBuild

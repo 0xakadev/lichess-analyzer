@@ -8,7 +8,7 @@ import type { Config } from "chessground/config";
 import type { DrawShape } from "chessground/draw";
 import type { Key } from "chessground/types";
 import { MoveBadge, SpecialChessBadge } from "@/components/chess/MoveBadge";
-import { useApp } from "@/lib/context";
+import { useSettings } from "@/lib/context";
 import type { BoardTheme, MoveClassification, SpecialBadgeType } from "@/lib/types";
 
 export interface BoardArrow {
@@ -113,7 +113,7 @@ function ChessBoardInner({
   flush?: boolean;
   className?: string;
 }) {
-  const { settings } = useApp();
+  const { settings } = useSettings();
   const activeTheme = themeOverride ?? settings.boardTheme;
   const activeCoords = coordinates ?? settings.showCoordinates;
   const animationsEnabled = settings.animationSpeed !== "off";
@@ -402,11 +402,19 @@ function ChessBoardInner({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      cgRef.current?.redrawAll();
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        cgRef.current?.redrawAll();
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   useEffect(() => {

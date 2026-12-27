@@ -715,17 +715,22 @@ export function analyzeGame(
       // 2-ply SEE sacrifice detection for strict Brilliant (!!) classification
       const prevMatForMover =
         moveColor === "white" ? matBeforeWhite - matBeforeBlack : matBeforeBlack - matBeforeWhite;
+      const isMateSacrificeCandidate =
+        mateAfterMover !== null &&
+        mateAfterMover >= 2 &&
+        (mateBeforeMover === null || mateBeforeMover <= 0 || mateAfterMover <= mateBeforeMover);
       const canBeSacrifice =
         i >= 6 &&
         !inOpeningBook &&
         lichessJudgment === null &&
         (isBestMatch || (winPctLoss <= 1.2 && cpLoss <= 20)) &&
         prevMatForMover >= -3 &&
-        (mateBeforeMover === null || mateBeforeMover <= 0) &&
-        cpBeforeMover <= 420 &&
-        (cpAfterMover >= 35 ||
-          (mateAfterMover !== null && mateAfterMover > 0) ||
-          (cpBeforeMover <= -70 && cpAfterMover >= -20));
+        (isMateSacrificeCandidate ||
+          ((mateBeforeMover === null || mateBeforeMover <= 0) &&
+            cpBeforeMover <= 420 &&
+            (cpAfterMover >= 35 ||
+              (mateAfterMover !== null && mateAfterMover > 0) ||
+              (cpBeforeMover <= -70 && cpAfterMover >= -20))));
 
       const canBeInterestingSac =
         !canBeSacrifice &&

@@ -384,7 +384,8 @@ export class StockfishClient {
             .slice(0, multiPv)
             .map((l) => {
               const best = l.bestUci ?? (l.multipv === 1 ? (bestmoveFallback ?? null) : null);
-              return { ...l, bestUci: best };
+              const pvSan = l.pvSan.length > 0 ? l.pvSan : pvUciToSan(fen, l.pvUci, 12);
+              return { ...l, bestUci: best, pvSan };
             });
           return {
             fen,
@@ -444,7 +445,7 @@ export class StockfishClient {
               mateWhite,
               bestUci: pvUci[0] ?? null,
               pvUci,
-              pvSan: pvUciToSan(fen, pvUci, 12),
+              pvSan: [],
               depth: curDepth,
               nodes,
               nps,
@@ -493,20 +494,28 @@ export class StockfishClient {
     const fensBefore: string[] = [];
     const fensAfter: string[] = [];
     const ucis: string[] = [];
+    const terminalEvalByPly: Array<LiveEvalResult | null> = [];
 
-    for (const san of sanMoves) {
+    for (let i = 0; i < sanMoves.length; i++) {
       fensBefore.push(chess.fen());
-      const mv = chess.move(san);
+      const mv = chess.move(sanMoves[i]);
       if (!mv) break;
       ucis.push(`${mv.from}${mv.to}${mv.promotion ?? ""}`);
       fensAfter.push(chess.fen());
+      if (chess.isCheckmate()) {
+        const moverWhite = i % 2 === 0;
+        terminalEvalByPly.push({ cpWhite: null, mateWhite: moverWhite ? 1 : -1, bestUci: null, pvUci: [], depth: 0 });
+      } else if (chess.isDraw()) {
+        terminalEvalByPly.push({ cpWhite: 0, mateWhite: null, bestUci: null, pvUci: [], depth: 0 });
+      } else {
+        terminalEvalByPly.push(null);
+      }
     }
 
     const total = fensAfter.length;
     if (total === 0) return [];
 
-    // Pre-classify terminal positions and deduplicate non-terminal positions by 4-field FEN
-    const terminalEvalByPly = new Array<LiveEvalResult | null>(total).fill(null);
+    // Deduplicate non-terminal positions by 4-field FEN
     const evalByFen4 = new Map<string, LiveEvalResult>();
     const startKey = normalizeFen4(START_FEN);
     const tasks: Array<{ key: string; fen: string; depth: number; plies: number[] }> = [
@@ -516,16 +525,7 @@ export class StockfishClient {
     taskByKey.set(startKey, tasks[0]);
 
     for (let i = 0; i < total; i++) {
-      const afterChess = new Chess(fensAfter[i]);
-      if (afterChess.isCheckmate()) {
-        const moverWhite = i % 2 === 0;
-        terminalEvalByPly[i] = { cpWhite: null, mateWhite: moverWhite ? 1 : -1, bestUci: null, pvUci: [], depth: 0 };
-        continue;
-      }
-      if (afterChess.isDraw()) {
-        terminalEvalByPly[i] = { cpWhite: 0, mateWhite: null, bestUci: null, pvUci: [], depth: 0 };
-        continue;
-      }
+      if (terminalEvalByPly[i]) continue;
       const key = normalizeFen4(fensAfter[i]);
       const existing = taskByKey.get(key);
       if (existing) {

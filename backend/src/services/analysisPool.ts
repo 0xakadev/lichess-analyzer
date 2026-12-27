@@ -19,8 +19,8 @@ interface WorkerSlot {
 }
 
 const WORKER_COUNT = Math.min(
-  4,
-  Math.max(2, (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 2 : 2) - 1)
+  8,
+  Math.max(2, (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4) - 1)
 );
 const IDLE_TTL_MS = 60_000;
 

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Chess } from "chess.js";
 import {
   ArrowUp,
+  BarChart3,
   BookOpen,
   Check,
   ChevronFirst,
@@ -24,7 +25,7 @@ import {
 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { playChessSound, playMoveAudio } from "@/lib/chessAudio";
-import { useApp } from "@/lib/context";
+import { useFilters, useSettings } from "@/lib/context";
 import { formatEvalScore } from "@/lib/format";
 import {
   createTree,
@@ -50,6 +51,7 @@ import { ChessBoard, type BoardArrow } from "@/components/chess/ChessBoard";
 import { EvalBar } from "@/components/chess/EvalBar";
 import { BarBreakdown } from "@/components/charts/BarBreakdown";
 import { StockfishClient, type MultiPvLine, type MultiPvResult } from "@/components/review/StockfishRunner";
+import { AnalysisGameReport } from "@/components/analysis/AnalysisGameReport";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -250,7 +252,8 @@ export function AnalysisBoardClient({
   initialPgn?: string;
   initialOrientation?: "white" | "black";
 }) {
-  const { username, settings, updateSettings, setSettingsOpen } = useApp();
+  const { username } = useFilters();
+  const { settings, updateSettings, setSettingsOpen } = useSettings();
   const soundOptsRef = useRef({ enabled: settings.soundEnabled, volume: settings.soundVolume });
   soundOptsRef.current = { enabled: settings.soundEnabled, volume: settings.soundVolume };
 
@@ -287,7 +290,7 @@ export function AnalysisBoardClient({
     setTargetDepth(settings.defaultDepth);
   }, [settings.defaultDepth]);
   const [hoveredPvIdx, setHoveredPvIdx] = useState<number | null>(null);
-  const [rightTab, setRightTab] = useState<"moves" | "book" | "fen">("moves");
+  const [rightTab, setRightTab] = useState<"moves" | "report" | "book" | "fen">("moves");
 
   // Engine & Cloud state
   const sfRef = useRef<StockfishClient | null>(null);
@@ -1167,14 +1170,22 @@ export function AnalysisBoardClient({
             )}
           </Card>
 
-          {/* 3-Tab Sidebar */}
+          {/* 4-Tab Sidebar */}
           <Card className="overflow-hidden flex flex-col flex-1 min-h-[220px]">
             <div className="p-1.5 border-b border-border bg-muted/30 shrink-0">
-              <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as "moves" | "book" | "fen")} className="w-full">
-                <TabsList className="w-full grid grid-cols-3">
+              <Tabs
+                value={rightTab}
+                onValueChange={(v) => setRightTab(v as "moves" | "report" | "book" | "fen")}
+                className="w-full"
+              >
+                <TabsList className="w-full grid grid-cols-4">
                   <TabsTrigger value="moves" className="gap-1">
                     <GitBranch className="w-3 h-3" />
                     Moves
+                  </TabsTrigger>
+                  <TabsTrigger value="report" className="gap-1">
+                    <BarChart3 className="w-3 h-3" />
+                    Report
                   </TabsTrigger>
                   <TabsTrigger value="book" className="gap-1">
                     <BookOpen className="w-3 h-3" />
@@ -1184,6 +1195,16 @@ export function AnalysisBoardClient({
                 </TabsList>
               </Tabs>
             </div>
+
+            {rightTab === "report" && (
+              <AnalysisGameReport
+                mainlineNodes={mainlineRows.flatMap((r) =>
+                  [r.white, r.black].filter((n): n is MoveNode => Boolean(n))
+                )}
+                activeNodeId={activeNodeId}
+                onSelectNode={selectNode}
+              />
+            )}
 
             {rightTab === "moves" && (
               <>

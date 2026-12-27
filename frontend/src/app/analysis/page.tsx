@@ -5,6 +5,7 @@ import { AnalysisBoardClient } from "@/components/analysis/AnalysisBoardClient";
 export const metadata: Metadata = {
   title: "Analysis Board",
   description: "MultiPV Stockfish analysis board with branching variations, threat mode, and opening book.",
+  alternates: { canonical: "/analysis" },
 };
 
 export default async function AnalysisPage({

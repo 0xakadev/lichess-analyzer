@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { useApp } from "@/lib/context";
+import { useFilters } from "@/lib/context";
 import { BADGE_CONFIG, formatRelativeDate, formatTimeControl, speedLabel, statusLabel } from "@/lib/format";
 import type { GameSummaryItem, GlobalFilters } from "@/lib/types";
 import { TimeControlIcon } from "@/components/chess/ChessComIcon";
@@ -20,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 export interface GamesResponse {
   games: GameSummaryItem[];
-  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+  pagination: { page: number; pageSize: number; total: number; totalPages: number; hasMoreOnLichess?: boolean };
 }
 
 export function GamesClient({
@@ -32,56 +33,61 @@ export function GamesClient({
   initialUsername: string;
   initialFilters: GlobalFilters;
 }) {
-  const { username, filters, refreshTick } = useApp();
+  const { username, filters, refreshTick } = useFilters();
   const [result, setResult] = useState("all");
   const [status, setStatus] = useState("all");
   const [analyzed, setAnalyzed] = useState("all");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<GamesResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:all:all:all::newest:1:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${result}:${status}:${analyzed}:${search}:${sort}:${page}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search), search ? 200 : 0);
+    return () => clearTimeout(id);
+  }, [search]);
 
   useEffect(() => {
     setPage(1);
-  }, [username, filters, result, status, analyzed, search, sort]);
+  }, [username, filters, result, status, analyzed, debouncedSearch, sort]);
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    const timer = setTimeout(() => {
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:all:all:all::newest:1:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${result}:${status}:${analyzed}:${debouncedSearch}:${sort}:${page}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
+
+  const query = useQuery({
+    queryKey: [
+      "user",
+      username.toLowerCase(),
+      "games",
+      filters,
+      result,
+      status,
+      analyzed,
+      debouncedSearch,
+      sort,
+      page,
+      refreshTick,
+    ],
+    queryFn: ({ signal }) =>
       apiGet<GamesResponse>(
         `/api/users/${encodeURIComponent(username)}/games${filterQuery(filters, {
           result,
           status,
           analyzed,
-          search,
+          search: debouncedSearch,
           sort,
           page,
-          pageSize: 25,
-        })}`
-      )
-        .then((res) => {
-          if (active) setData(res);
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, search ? 200 : 0);
+          pageSize: 30,
+        })}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
 
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [username, filters, result, status, analyzed, search, sort, page, refreshTick, initialData, currentKey, initialKey]);
+  const data = query.data ?? null;
+  const loading = query.isPending || query.isFetching;
 
   return (
     <div>
@@ -362,23 +368,25 @@ export function GamesClient({
           </TableBody>
         </Table>
 
-        {data && data.pagination.totalPages > 1 && (
+        {data && (data.pagination.totalPages > 1 || data.pagination.hasMoreOnLichess) && (
           <div className="px-4 py-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
             <span className="tabular-nums">
               Showing page <strong className="text-foreground">{data.pagination.page}</strong> of{" "}
-              {data.pagination.totalPages} ({data.pagination.total} games)
+              {data.pagination.totalPages}
+              {data.pagination.hasMoreOnLichess ? "+" : ""} ({data.pagination.total} loaded)
             </span>
             <div className="flex items-center gap-1.5">
-              <Button variant="outline" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>
+              <Button variant="outline" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || loading}>
                 <ChevronLeft className="w-3.5 h-3.5" /> Prev
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setPage((p) => Math.min(data.pagination.totalPages, p + 1))}
-                disabled={page >= data.pagination.totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                disabled={loading || (page >= data.pagination.totalPages && !data.pagination.hasMoreOnLichess)}
               >
-                Next <ChevronRight className="w-3.5 h-3.5" />
+                {page >= data.pagination.totalPages && data.pagination.hasMoreOnLichess ? "Load Next 30" : "Next"}{" "}
+                <ChevronRight className="w-3.5 h-3.5" />
               </Button>
             </div>
           </div>

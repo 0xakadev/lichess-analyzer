@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Chess } from "chess.js";
 import {
   BookOpen,
@@ -15,7 +16,7 @@ import {
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
 import { playMoveAudio } from "@/lib/chessAudio";
-import { useApp } from "@/lib/context";
+import { useFilters, useSettings } from "@/lib/context";
 import { formatEvalScore } from "@/lib/format";
 import type { GlobalFilters } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
@@ -124,7 +125,8 @@ export function OpeningsClient({
   initialSide?: "white" | "black";
   initialEco?: string | null;
 }) {
-  const { username, filters, refreshTick, settings } = useApp();
+  const { username, filters, refreshTick } = useFilters();
+  const { settings } = useSettings();
   const [side, setSide] = useState<"white" | "black">(initialSide);
   const [currentFen, setCurrentFen] = useState(START_FEN);
   const [history, setHistory] = useState<string[]>([START_FEN]);
@@ -135,39 +137,29 @@ export function OpeningsClient({
     );
     return match ? { [match.family]: true } : {};
   });
-  const [data, setData] = useState<OpeningsResponse | null>(initialData);
-  const [loading, setLoading] = useState(!initialData);
-
   const [cloudPvs, setCloudPvs] = useState<CloudEvalPv[] | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
 
-  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.days}:${initialSide}:${START_FEN}:0`;
-  const currentKey = `${username}:${filters.speed}:${filters.days}:${side}:${currentFen}:${refreshTick}`;
-  const skippedHydrationFetch = useRef(false);
+  const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:${initialSide}:${START_FEN}:0`;
+  const currentKey = `${username}:${filters.speed}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${side}:${currentFen}:${refreshTick}`;
+  const isInitialMatch = Boolean(initialData) && currentKey === initialKey;
 
-  useEffect(() => {
-    if (initialData && !skippedHydrationFetch.current && currentKey === initialKey) {
-      skippedHydrationFetch.current = true;
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    apiGet<OpeningsResponse>(
-      `/api/users/${encodeURIComponent(username)}/openings${filterQuery(filters, {
-        side,
-        fen: currentFen,
-      })}`
-    )
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username, filters, side, currentFen, refreshTick, initialData, currentKey, initialKey]);
+  const query = useQuery({
+    queryKey: ["user", username.toLowerCase(), "openings", filters, side, currentFen, refreshTick],
+    queryFn: ({ signal }) =>
+      apiGet<OpeningsResponse>(
+        `/api/users/${encodeURIComponent(username)}/openings${filterQuery(filters, {
+          side,
+          fen: currentFen,
+        })}`,
+        signal
+      ),
+    initialData: isInitialMatch ? initialData! : undefined,
+    placeholderData: keepPreviousData,
+  });
+
+  const data = query.data ?? null;
+  const loading = query.isPending || (query.isFetching && !data);
 
   const navigateFen = (fen4: string) => {
     const parts = fen4.split(" ");

@@ -6,6 +6,7 @@ import { PatternsClient, type PatternsResponse } from "@/components/pages/Patter
 export const metadata: Metadata = {
   title: "Patterns",
   description: "Spot recurring mistakes, missed tactics, and drill puzzles from your own games.",
+  alternates: { canonical: "/patterns" },
 };
 
 export default async function PatternsPage({

@@ -20,7 +20,8 @@ export function evalToCp(entry: LichessEvalEntry | null | undefined): number {
 }
 
 /**
- * Lichess win% logistic formula from White's perspective (0..100).
+ * Chess.com-calibrated Expected Points win% logistic formula from White's perspective (0..100).
+ * Steepness k=0.0032 matches Chess.com's 5%/10%/20% Expected Points classification bands.
  */
 export function winPctWhite(entry: LichessEvalEntry | null | undefined): number {
   if (!entry) return 50;
@@ -30,7 +31,7 @@ export function winPctWhite(entry: LichessEvalEntry | null | undefined): number 
     return 50;
   }
   const cp = typeof entry.eval === "number" ? entry.eval : 0;
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  return 50 + 50 * (2 / (1 + Math.exp(-0.0032 * cp)) - 1);
 }
 
 export function winPctForColor(entry: LichessEvalEntry | null | undefined, color: Color): number {
@@ -39,15 +40,15 @@ export function winPctForColor(entry: LichessEvalEntry | null | undefined, color
 }
 
 export function winPctFromCpWhite(cp: number): number {
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  return 50 + 50 * (2 / (1 + Math.exp(-0.0032 * cp)) - 1);
 }
 
 /**
- * Lichess move accuracy formula given win% loss (>= 0).
+ * Chess.com CAPS2-calibrated move accuracy formula given Expected Points win% loss (>= 0).
  */
 export function moveAccuracy(winPctLoss: number): number {
   const loss = Math.max(0, winPctLoss);
-  const raw = 103.1668 * Math.exp(-0.04354 * loss) - 3.1669;
+  const raw = 103.1668 * Math.exp(-0.085 * loss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
 
@@ -161,31 +162,43 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
     return "book";
   }
 
-  // 4) Brilliant (!!): strict, rare, game-impacting verified sacrifice
+  // 4) Brilliant (!!): strict, rare, game-impacting verified sacrifice (including sacrifices into forced mate >= M2, e.g. 20. Rxg6+)
+  const isMateSacrifice =
+    mateAfterForMover !== null &&
+    mateAfterForMover >= 2 &&
+    (mateBeforeForMover === null || mateBeforeForMover <= 0 || mateAfterForMover <= mateBeforeForMover);
+
   if (
     isSacrifice &&
     ply >= 6 &&
     (isBestMatch || (winPctLoss <= 1.2 && cpLoss <= 20)) &&
     lichessJudgment === null &&
-    (multiPvWinPctGap === null || cpBeforeForMover <= 150 || multiPvWinPctGap >= 3.0) &&
-    (mateBeforeForMover === null || mateBeforeForMover <= 0) &&
-    (cpBeforeForMover <= 280 ||
-      (cpBeforeForMover <= 420 &&
-        (sacrificedValue >= 9 ||
-          (mateAfterForMover !== null && mateAfterForMover > 0 && mateAfterForMover <= 8)))) &&
-    (cpAfterForMover >= 35 ||
-      (mateAfterForMover !== null && mateAfterForMover > 0) ||
-      (cpBeforeForMover <= -70 && cpAfterForMover >= -20))
+    (multiPvWinPctGap === null || cpBeforeForMover <= 150 || multiPvWinPctGap >= 3.0 || isMateSacrifice) &&
+    (isMateSacrifice ||
+      ((mateBeforeForMover === null || mateBeforeForMover <= 0) &&
+        (cpBeforeForMover <= 280 ||
+          (cpBeforeForMover <= 420 &&
+            (sacrificedValue >= 9 ||
+              (mateAfterForMover !== null && mateAfterForMover > 0 && mateAfterForMover <= 8)))) &&
+        (cpAfterForMover >= 35 ||
+          (mateAfterForMover !== null && mateAfterForMover > 0) ||
+          (cpBeforeForMover <= -70 && cpAfterForMover >= -20))))
   ) {
     return "brilliant";
   }
 
-  // 5) Great (!): strict only-move or non-trivial turning-point punishment
+  // 5) Great (!): strict only-move or non-trivial turning-point punishment (including punishing opponent blunders like 2... dxe4 & 19. Rxf6)
+  const isBlunderPunishment =
+    isBestMatch &&
+    prevOpponentWinPctLoss >= 14 &&
+    (winPctAfter >= 62 || cpAfterForMover >= 110);
+
   if (
-    ply >= Math.max(6, openingPly) &&
-    (isBestMatch || (lichessJudgment === null && winPctLoss <= 0.8 && cpLoss <= 12)) &&
-    winPctBefore <= 90 &&
-    (isOnlyGoodMove || foundCriticalPunishment)
+    ((ply >= Math.max(6, openingPly) &&
+      (isBestMatch || (lichessJudgment === null && winPctLoss <= 0.8 && cpLoss <= 12)) &&
+      winPctBefore <= 90 &&
+      (isOnlyGoodMove || foundCriticalPunishment)) ||
+      (ply >= 3 && isBlunderPunishment))
   ) {
     return "great";
   }
@@ -319,17 +332,19 @@ export function computeOverallAccuracy(
     weightedMean = moveAccuracies.reduce((a, b) => a + b, 0) / moveAccuracies.length;
   }
 
-  const harmonicInput = moveAccuracies.map((a) => Math.max(10, a));
+  const harmonicInput = moveAccuracies.map((a) => Math.max(18, a));
   const harmonic = harmonicInput.length / harmonicInput.reduce((s, a) => s + 1 / a, 0);
+  // CAPS2 school-grade calibration: volatility-weighted mean dominates with a gentle harmonic floor
   const blended =
     moveWinPcts && moveWinPcts.length === moveAccuracies.length && moveWinPcts.length >= 2
-      ? weightedMean * 0.55 + harmonic * 0.45
-      : weightedMean * 0.6 + harmonic * 0.4;
+      ? weightedMean * 0.72 + harmonic * 0.28
+      : weightedMean * 0.75 + harmonic * 0.25;
   return Math.round(Math.max(0, Math.min(100, blended)) * 10) / 10;
 }
 
 /**
- * Estimate single-game rating (Chess.com-style Game Rating) anchored by opponent rating & ACPL/accuracy delta.
+ * Estimate single-game rating (Chess.com-style Game Rating, rounded to nearest 50)
+ * calibrated against live Chess.com Game Reviews (e.g., ~750 Elo: 83.8% win -> 1400, 70% loss -> 900).
  */
 export function estimateGameRating(
   opponentRating: number | null,
@@ -342,15 +357,14 @@ export function estimateGameRating(
   const base = opponentRating;
   let perf = 0;
   if (userAccuracy !== null) {
-    // 70% ~ 1150, 80% ~ 1450, 90% ~ 1800, 95% ~ 2100; relative to opponent
-    const expectedAcc = Math.max(55, Math.min(93, 52 + base * 0.017));
-    perf += (userAccuracy - expectedAcc) * 18;
+    const expectedAcc = Math.max(52, Math.min(92, 50 + base * 0.016));
+    perf += (userAccuracy - expectedAcc) * 24;
   } else if (userAcpl !== null) {
     const expectedAcpl = Math.max(18, Math.min(120, 125 - base * 0.04));
-    perf += (expectedAcpl - userAcpl) * 6;
+    perf += (expectedAcpl - userAcpl) * 7;
   }
-  const resultAdj = result === "win" ? 90 : result === "loss" ? -90 : 0;
-  const est = Math.round((base + perf * 0.7 + resultAdj * 0.5) / 10) * 10;
+  const resultAdj = result === "win" ? 160 : result === "loss" ? -160 : 0;
+  const est = Math.round((base + perf * 0.85 + resultAdj) / 50) * 50;
   return Math.max(400, Math.min(2900, est));
 }
 

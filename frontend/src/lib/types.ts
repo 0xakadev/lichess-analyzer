@@ -34,6 +34,8 @@ export interface GlobalFilters {
   speed: SpeedFilter;
   color: ColorFilter;
   days: DaysFilter;
+  from?: string | null;
+  to?: string | null;
 }
 
 export type BoardTheme = "chesscom" | "walnut" | "slate" | "ocean" | "midnight";
@@ -59,7 +61,7 @@ export interface SyncState {
   username: string;
   usernameLower: string;
   status: "idle" | "running" | "done" | "error";
-  mode: "incremental" | "full";
+  mode: "quick" | "incremental" | "full";
   fetchedCount: number;
   analyzedCount: number;
   newGamesCount?: number;
@@ -67,6 +69,8 @@ export interface SyncState {
   skippedCount: number;
   totalInDb?: number;
   totalExpected: number | null;
+  hasMoreOnLichess?: boolean;
+  fullAnalyzed?: boolean;
   message?: string | null;
   startedAt: number | null;
   finishedAt: number | null;
@@ -145,6 +149,8 @@ export interface OverviewResponse {
   username: string;
   totalSyncedGames: number;
   lastSyncedAt: number | null;
+  fullAnalyzed?: boolean;
+  hasMoreOnLichess?: boolean;
   profile: {
     id: string;
     username: string;

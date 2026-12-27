@@ -1,12 +1,3 @@
-const pg = Bun.spawn(["bun", "run", "scripts/ensure-postgres.ts", "start"], {
-  stdout: "inherit",
-  stderr: "inherit",
-});
-const pgCode = await pg.exited;
-if (pgCode !== 0) {
-  process.exit(pgCode);
-}
-
 const backend = Bun.spawn(["bun", "--cwd", "backend", "run", "dev"], {
   stdout: "inherit",
   stderr: "inherit",
