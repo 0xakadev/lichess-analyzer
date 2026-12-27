@@ -207,7 +207,7 @@ export function SettingsPanel() {
                 href={`https://lichess.org/@/${encodeURIComponent(username)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
+                className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 hover:underline"
               >
                 Profile <ExternalLink className="w-3 h-3" />
               </a>
@@ -341,7 +341,7 @@ export function SettingsPanel() {
                       className={cn(
                         "flex flex-col items-center gap-1 p-1.5 rounded-lg border cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40",
                         active
-                          ? "border-foreground/60 bg-accent/70 ring-1 ring-foreground/20"
+                          ? "border-primary/70 bg-primary/12 ring-1 ring-primary/35"
                           : "border-border bg-panel/80 dark:bg-[#2a2a2a] hover:bg-muted/70"
                       )}
                     >
@@ -371,7 +371,7 @@ export function SettingsPanel() {
                       className={cn(
                         "flex items-center gap-2 p-2 rounded-lg border text-left cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40",
                         active
-                          ? "border-foreground/60 bg-accent/70 ring-1 ring-foreground/20"
+                          ? "border-primary/70 bg-primary/12 ring-1 ring-primary/35"
                           : "border-border bg-panel/80 dark:bg-[#2a2a2a] hover:bg-muted/70"
                       )}
                     >
@@ -410,7 +410,7 @@ export function SettingsPanel() {
                     className={cn(
                       "py-2 px-2 rounded-lg border text-center cursor-pointer transition-[border-color,background-color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40",
                       settings.boardBorder === b.value
-                        ? "border-foreground/60 bg-accent/70 ring-1 ring-foreground/20"
+                        ? "border-primary/70 bg-primary/12 ring-1 ring-primary/35"
                         : "border-border bg-panel/80 dark:bg-[#2a2a2a] hover:bg-muted/70"
                     )}
                   >
@@ -505,7 +505,7 @@ export function SettingsPanel() {
                 value={Math.round(settings.soundVolume * 100)}
                 onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) / 100 })}
                 aria-label="Sound volume"
-                className="flex-1 h-1.5 accent-foreground cursor-pointer"
+                className="flex-1 h-1.5 accent-primary cursor-pointer"
               />
               <span className="text-[10px] font-mono tabular-nums text-muted-foreground w-8 text-right">
                 {Math.round(settings.soundVolume * 100)}%

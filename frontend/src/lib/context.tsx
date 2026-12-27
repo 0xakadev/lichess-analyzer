@@ -216,20 +216,34 @@ export function AppProvider({
     });
   }, []);
 
-  const setColorTheme = useCallback((next: ColorTheme) => {
-    setColorThemeState(next);
-    document.documentElement.classList.toggle("dark", next === "dark");
+  const applyThemeInstant = useCallback((next: ColorTheme) => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.classList.toggle("dark", next === "dark");
+    void window.getComputedStyle(root).color;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
     writeCookie("lichess_coach_theme", next);
   }, []);
+
+  const setColorTheme = useCallback(
+    (next: ColorTheme) => {
+      setColorThemeState(next);
+      applyThemeInstant(next);
+    },
+    [applyThemeInstant]
+  );
 
   const toggleColorTheme = useCallback(() => {
     setColorThemeState((prev) => {
       const next: ColorTheme = prev === "dark" ? "light" : "dark";
-      document.documentElement.classList.toggle("dark", next === "dark");
-      writeCookie("lichess_coach_theme", next);
+      applyThemeInstant(next);
       return next;
     });
-  }, []);
+  }, [applyThemeInstant]);
 
   const setUsername = useCallback((raw: string) => {
     const clean = parseUsernameInput(raw);

@@ -723,7 +723,7 @@ export function GameReviewClient({
             )}
 
             {liveEvalEnabled && liveEval && (
-              <div className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
+              <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
                 SF d{liveEval.depth}: {formatEvalScore(liveEval.cpWhite, liveEval.mateWhite)}{" "}
                 {liveEval.bestUci ? `(${liveEval.bestUci})` : ""}
               </div>
@@ -768,7 +768,7 @@ export function GameReviewClient({
                 onClick={() => setLiveEvalEnabled((v) => !v)}
                 className={
                   liveEvalEnabled
-                    ? "bg-blue-500/20 border border-blue-500 text-blue-700 dark:text-blue-400 hover:bg-blue-500/25 flex-1"
+                    ? "bg-primary/20 border border-primary/60 text-amber-800 dark:text-amber-200 hover:bg-primary/25 flex-1"
                     : "flex-1"
                 }
               >
@@ -840,7 +840,7 @@ export function GameReviewClient({
                           onClick={() => goToPly(m.ply)}
                           className={`px-2 py-1.5 flex items-center justify-between gap-1 text-left cursor-pointer transition-colors ${
                             m.ply === ply
-                              ? "bg-blue-500/15 text-foreground font-bold ring-1 ring-inset ring-blue-500/45"
+                              ? "bg-primary/20 text-foreground font-bold ring-1 ring-inset ring-primary/50"
                               : "hover:bg-muted/50 text-foreground/90"
                           }`}
                         >

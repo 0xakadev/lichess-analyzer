@@ -200,7 +200,7 @@ function VariationLine({
         className={cn(
           "px-1 py-0.5 rounded font-mono text-[11px] cursor-pointer transition-colors",
           isActive
-            ? "bg-blue-500/25 text-blue-700 dark:text-blue-200 ring-1 ring-inset ring-blue-500/50 font-bold"
+            ? "bg-primary/25 text-amber-900 dark:text-amber-200 ring-1 ring-inset ring-primary/55 font-bold"
             : "hover:bg-accent text-foreground/85"
         )}
       >
@@ -1136,7 +1136,7 @@ export function AnalysisBoardClient({
                             key={tok.plyOffset}
                             type="button"
                             onClick={() => handlePlayPvUpTo(line, tok.plyOffset)}
-                            className="font-mono text-[11px] text-foreground/90 hover:text-blue-600 dark:hover:text-blue-300 hover:underline cursor-pointer"
+                            className="font-mono text-[11px] text-foreground/90 hover:text-amber-700 dark:hover:text-amber-300 hover:underline cursor-pointer"
                             title="Click to play this line on the board"
                           >
                             {tok.label}
@@ -1233,7 +1233,7 @@ export function AnalysisBoardClient({
                               className={cn(
                                 "px-2.5 py-1.5 text-left cursor-pointer transition-colors",
                                 row.white.id === activeNodeId
-                                  ? "bg-blue-500/20 text-foreground font-bold ring-1 ring-inset ring-blue-500/45"
+                                  ? "bg-primary/20 text-foreground font-bold ring-1 ring-inset ring-primary/50"
                                   : "hover:bg-muted/50 text-foreground/90"
                               )}
                             >
@@ -1249,7 +1249,7 @@ export function AnalysisBoardClient({
                               className={cn(
                                 "px-2.5 py-1.5 text-left cursor-pointer transition-colors",
                                 row.black.id === activeNodeId
-                                  ? "bg-blue-500/20 text-foreground font-bold ring-1 ring-inset ring-blue-500/45"
+                                  ? "bg-primary/20 text-foreground font-bold ring-1 ring-inset ring-primary/50"
                                   : "hover:bg-muted/50 text-foreground/90"
                               )}
                             >

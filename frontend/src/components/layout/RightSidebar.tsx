@@ -172,7 +172,7 @@ export function RightSidebar() {
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="flex-1">{label}</span>
-                      {active && <span className="w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />}
+                      {active && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
                     </Link>
                   );
                 })}
@@ -282,7 +282,7 @@ export function RightSidebar() {
                   <Icon className="w-4 h-4 shrink-0" />
                   {!collapsed && <span className="flex-1">{label}</span>}
                   {!collapsed && active && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
                   )}
                 </Link>
               );

@@ -228,7 +228,7 @@ export function OverviewClient({
                 href={`https://lichess.org/@/${encodeURIComponent(data?.username ?? username)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-[#1a5cff] dark:text-[#78a6ff] hover:underline inline-flex items-center gap-1 font-medium"
+                className="text-xs text-amber-700 dark:text-amber-300 hover:underline inline-flex items-center gap-1 font-medium"
               >
                 Lichess <ExternalLink className="w-3 h-3" />
               </a>
@@ -366,7 +366,7 @@ export function OverviewClient({
           {data.insights.length > 0 && (
             <div className="mb-3.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-foreground mb-2">
-                <AlertTriangle className="w-3.5 h-3.5 text-muted-foreground" />
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-primary" />
                 Priority fixes
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -376,13 +376,13 @@ export function OverviewClient({
                       ? "bg-[#f4525f]"
                       : ins.tone === "warning"
                         ? "bg-amber-500"
-                        : "bg-[#1a5cff]";
+                        : "bg-primary";
                   const pillTone =
                     ins.tone === "danger"
                       ? "bg-[#f4525f]/12 text-[#b4232f] dark:text-[#f79ca3]"
                       : ins.tone === "warning"
                         ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                        : "bg-[#1a5cff]/10 text-[#1a5cff] dark:text-[#78a6ff]";
+                        : "bg-primary/15 text-amber-800 dark:text-amber-200";
                   return (
                     <Link
                       key={ins.id}
@@ -402,7 +402,7 @@ export function OverviewClient({
                           </h3>
                           <p className="text-xs text-muted-foreground leading-relaxed">{ins.description}</p>
                         </div>
-                        <div className="text-[11px] text-[#1a5cff] dark:text-[#78a6ff] font-medium">
+                        <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                           Review pattern
                         </div>
                       </div>
