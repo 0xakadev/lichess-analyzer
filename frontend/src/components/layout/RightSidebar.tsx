@@ -166,13 +166,13 @@ export function RightSidebar() {
                       aria-current={active ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
-                        "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                        "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                         active
                           ? "bg-sidebar-accent text-foreground font-semibold"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                       )}
                     >
-                      <NavIcon icon={icon} size={17} />
+                      <NavIcon icon={icon} size={18} />
                       <span className="flex-1">{label}</span>
                       {active && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
                     </Link>
@@ -235,10 +235,10 @@ export function RightSidebar() {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/logo.svg" alt="lichess.coach" className="w-6 h-6 rounded-[5px] shrink-0" />
                 <div className="flex flex-col leading-none min-w-0">
-                  <span className="font-heading text-xs font-bold tracking-tight text-foreground truncate">
+                  <span className="font-heading text-[13px] font-bold tracking-tight text-foreground truncate">
                     lichess<span className="text-muted-foreground">.coach</span>
                   </span>
-                  <span className="text-[10px] text-muted-foreground tabular-nums mt-0.5 truncate">
+                  <span className="text-[11px] text-muted-foreground tabular-nums mt-0.5 truncate">
                     {dbCount > 0 ? `${dbCount} games` : "Analytics"}
                   </span>
                 </div>
@@ -274,14 +274,14 @@ export function RightSidebar() {
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex items-center rounded-xl text-xs font-medium transition-colors whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                    collapsed ? "justify-center h-9 w-full" : "gap-2.5 px-3 py-2",
+                    "flex items-center rounded-xl text-[13px] font-medium transition-colors whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    collapsed ? "justify-center h-10 w-full" : "gap-2.5 px-3 py-2.5",
                     active
                       ? "bg-sidebar-accent text-foreground font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
                       : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60"
                   )}
                 >
-                  <NavIcon icon={icon} size={17} />
+                  <NavIcon icon={icon} size={18} />
                   {!collapsed && <span className="flex-1">{label}</span>}
                   {!collapsed && active && (
                     <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
@@ -341,9 +341,9 @@ export function RightSidebar() {
                 type="button"
                 onClick={() => setSettingsOpen(true)}
                 title="Manage Lichess account & preferences"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-muted/60 hover:bg-accent border border-border text-xs cursor-pointer transition-colors"
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-muted/60 hover:bg-accent border border-border text-[13px] cursor-pointer transition-colors"
               >
-                <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <User className="w-4 h-4 text-muted-foreground shrink-0" />
                 <span className="font-medium text-foreground truncate flex-1 text-left">
                   {username}
                 </span>
@@ -356,7 +356,7 @@ export function RightSidebar() {
                   onClick={() => void (isSyncing ? cancelSync() : triggerSync(false))}
                   title={isSyncing ? "Click to cancel sync" : "Sync new games from Lichess"}
                   className={cn(
-                    "flex-1 h-7",
+                    "flex-1 h-8",
                     isSyncing &&
                       "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/20"
                   )}
@@ -381,7 +381,7 @@ export function RightSidebar() {
                   disabled={isSyncing}
                   title="Full re-sync all games"
                   aria-label="Full re-sync"
-                  className="size-7 shrink-0"
+                  className="size-8 shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </Button>
@@ -392,7 +392,7 @@ export function RightSidebar() {
                   variant="outline"
                   size="sm"
                   onClick={toggleColorTheme}
-                  className="h-7 px-2"
+                  className="h-8 px-2"
                 >
                   {colorTheme === "dark" ? (
                     <Sun className="w-3.5 h-3.5" />
@@ -405,7 +405,7 @@ export function RightSidebar() {
                   variant="outline"
                   size="sm"
                   onClick={() => setSettingsOpen(true)}
-                  className="h-7 px-2"
+                  className="h-8 px-2"
                 >
                   <Settings className="w-3.5 h-3.5" />
                   Settings

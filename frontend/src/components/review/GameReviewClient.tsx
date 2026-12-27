@@ -643,68 +643,68 @@ export function GameReviewClient({
           {/* Compact Controls */}
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
-              <Button variant="outline" size="icon" className="size-7" onClick={() => goToPly(-1)} title="Start (↑)" aria-label="Start">
-                <ChevronFirst className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={() => goToPly(-1)} title="Start (↑)" aria-label="Start">
+                <ChevronFirst className="w-4 h-4" />
               </Button>
-              <Button variant="outline" size="icon" className="size-7" onClick={() => goToPly(ply - 1)} title="Prev (←)" aria-label="Previous move">
-                <ChevronLeft className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={() => goToPly(ply - 1)} title="Prev (←)" aria-label="Previous move">
+                <ChevronLeft className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => setAutoPlay((p) => !p)}
                 title="Auto-play (Space)"
                 aria-label={autoPlay ? "Pause" : "Auto-play"}
               >
-                {autoPlay ? <Pause className="w-3.5 h-3.5 text-brand" /> : <Play className="w-3.5 h-3.5" />}
+                {autoPlay ? <Pause className="w-4 h-4 text-brand" /> : <Play className="w-4 h-4" />}
               </Button>
-              <Button variant="outline" size="icon" className="size-7" onClick={() => goToPly(ply + 1)} title="Next (→)" aria-label="Next move">
-                <ChevronRight className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={() => goToPly(ply + 1)} title="Next (→)" aria-label="Next move">
+                <ChevronRight className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => goToPly(moves.length - 1)}
                 title="End (↓)"
                 aria-label="End"
               >
-                <ChevronLast className="w-3.5 h-3.5" />
+                <ChevronLast className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7 ml-1"
+                className="size-8 ml-1"
                 onClick={() => setOrientation((o) => (o === "white" ? "black" : "white"))}
                 title="Flip board (F)"
                 aria-label="Flip board"
               >
-                <FlipVertical2 className="w-3.5 h-3.5" />
+                <FlipVertical2 className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
                 title={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
                 aria-label={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
               >
                 {settings.soundEnabled ? (
-                  <Volume2 className="w-3.5 h-3.5" />
+                  <Volume2 className="w-4 h-4" />
                 ) : (
-                  <VolumeX className="w-3.5 h-3.5 text-muted-foreground" />
+                  <VolumeX className="w-4 h-4 text-muted-foreground" />
                 )}
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => setSettingsOpen(true)}
                 title="Board & piece settings"
                 aria-label="Board settings"
               >
-                <Settings className="w-3.5 h-3.5" />
+                <Settings className="w-4 h-4" />
               </Button>
             </div>
 

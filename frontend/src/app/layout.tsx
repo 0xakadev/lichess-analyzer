@@ -102,7 +102,7 @@ export default async function RootLayout({
               <main id="main-content" className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4">
                 {children}
               </main>
-              <footer className="border-t border-border py-3.5 px-4 text-[11px] text-muted-foreground mt-4">
+              <footer className="border-t border-border py-3.5 px-4 text-xs text-muted-foreground mt-4">
                 <div className="max-w-[1440px] mx-auto flex items-center justify-center">
                   <span>© {new Date().getFullYear()} lichess.coach. All rights reserved.</span>
                 </div>

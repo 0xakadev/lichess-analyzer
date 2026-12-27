@@ -883,64 +883,64 @@ export function AnalysisBoardClient({
           {/* Compact Controls */}
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
-              <Button variant="outline" size="icon" className="size-7" onClick={goStart} title="Start (↑)" aria-label="Start">
-                <ChevronFirst className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={goStart} title="Start (↑)" aria-label="Start">
+                <ChevronFirst className="w-4 h-4" />
               </Button>
-              <Button variant="outline" size="icon" className="size-7" onClick={goPrev} title="Previous (←)" aria-label="Previous move">
-                <ChevronLeft className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={goPrev} title="Previous (←)" aria-label="Previous move">
+                <ChevronLeft className="w-4 h-4" />
               </Button>
-              <Button variant="outline" size="icon" className="size-7" onClick={goNext} title="Next (→)" aria-label="Next move">
-                <ChevronRight className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={goNext} title="Next (→)" aria-label="Next move">
+                <ChevronRight className="w-4 h-4" />
               </Button>
-              <Button variant="outline" size="icon" className="size-7" onClick={goEnd} title="End (↓)" aria-label="End">
-                <ChevronLast className="w-3.5 h-3.5" />
+              <Button variant="outline" size="icon" className="size-8" onClick={goEnd} title="End (↓)" aria-label="End">
+                <ChevronLast className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7 ml-1"
+                className="size-8 ml-1"
                 onClick={() => setOrientation((o) => (o === "white" ? "black" : "white"))}
                 title="Flip board (F)"
                 aria-label="Flip board"
               >
-                <FlipVertical2 className="w-3.5 h-3.5" />
+                <FlipVertical2 className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={handleReset}
                 title="Reset to starting position"
                 aria-label="Reset board"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-4 h-4" />
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
                 title={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
                 aria-label={settings.soundEnabled ? "Mute sounds" : "Enable sounds"}
               >
                 {settings.soundEnabled ? (
-                  <Volume2 className="w-3.5 h-3.5" />
+                  <Volume2 className="w-4 h-4" />
                 ) : (
-                  <VolumeX className="w-3.5 h-3.5 text-muted-foreground" />
+                  <VolumeX className="w-4 h-4 text-muted-foreground" />
                 )}
               </Button>
               <Button
                 variant="outline"
                 size="icon"
-                className="size-7"
+                className="size-8"
                 onClick={() => setSettingsOpen(true)}
                 title="Board & piece settings"
                 aria-label="Board settings"
               >
-                <Settings className="w-3.5 h-3.5" />
+                <Settings className="w-4 h-4" />
               </Button>
             </div>
-            <span className="text-[10px] text-muted-foreground hidden sm:inline">
+            <span className="text-[11px] text-muted-foreground hidden sm:inline">
               ←/→ step · F flip · X threat · L engine
             </span>
           </div>

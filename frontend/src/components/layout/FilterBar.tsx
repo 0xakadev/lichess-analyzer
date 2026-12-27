@@ -62,13 +62,13 @@ export function FilterBar({
                   aria-pressed={active}
                   onClick={() => setFilters((f) => ({ ...f, speed: s.value }))}
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
+                    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
                     active
                       ? "bg-card dark:bg-[#383838] text-foreground shadow-none ring-1 ring-border"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {s.value !== "all" && <TimeControlIcon speed={s.value} size={13} />}
+                  {s.value !== "all" && <TimeControlIcon speed={s.value} size={15} />}
                   {s.label}
                 </button>
               );
@@ -91,7 +91,7 @@ export function FilterBar({
                   aria-pressed={active}
                   onClick={() => setFilters((f) => ({ ...f, color: c.value }))}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
+                    "px-3 py-1.5 rounded-md text-[13px] font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
                     active
                       ? "bg-card dark:bg-[#383838] text-foreground shadow-none ring-1 ring-border"
                       : "text-muted-foreground hover:text-foreground"
@@ -118,7 +118,7 @@ export function FilterBar({
                 aria-pressed={active}
                 onClick={() => setFilters((f) => ({ ...f, days: d.value }))}
                 className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
+                  "px-3 py-1.5 rounded-md text-[13px] font-medium transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40 cursor-pointer",
                   active
                     ? "bg-card dark:bg-[#383838] text-foreground shadow-none ring-1 ring-border"
                     : "text-muted-foreground hover:text-foreground"
@@ -136,7 +136,7 @@ export function FilterBar({
             size="xs"
             onClick={() => setFilters({ speed: "all", color: "all", days: "all" })}
             title="Clear active filters"
-            className="h-7 px-2 text-muted-foreground hover:text-foreground"
+            className="h-8 px-2.5 text-muted-foreground hover:text-foreground"
           >
             <X className="w-3 h-3" />
             Clear

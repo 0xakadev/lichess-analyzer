@@ -22,7 +22,7 @@ export function PageHeader({
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
         <h1 className="font-heading text-2xl sm:text-[26px] font-semibold tracking-[-0.04em] leading-[1.1] text-foreground">{title}</h1>
         {subtitle && (
-          <p className="text-xs text-muted-foreground truncate max-w-[680px]">{subtitle}</p>
+          <p className="text-[13px] text-muted-foreground truncate max-w-[680px]">{subtitle}</p>
         )}
       </div>
       {rightSlot && <div className="flex items-center gap-1.5 shrink-0">{rightSlot}</div>}
@@ -84,11 +84,11 @@ export function ExpandablePanel({
         <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-panel/50 dark:bg-[#262626]/70">
           <div className="flex items-center gap-2 min-w-0">
             {icon && <span className="shrink-0 flex items-center">{icon}</span>}
-            <h3 className="font-heading text-xs font-semibold tracking-tight text-foreground truncate">
+            <h3 className="font-heading text-[13px] font-semibold tracking-tight text-foreground truncate">
               {title}
             </h3>
             {subtitle && (
-              <span className="text-[11px] text-muted-foreground truncate hidden sm:inline">
+              <span className="text-xs text-muted-foreground truncate hidden sm:inline">
                 {subtitle}
               </span>
             )}
@@ -104,7 +104,7 @@ export function ExpandablePanel({
               onClick={() => setExpanded(true)}
               title="Open full window"
               aria-label="Open full window"
-              className="size-6 text-muted-foreground hover:text-foreground"
+              className="size-7 text-muted-foreground hover:text-foreground"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </Button>
@@ -126,7 +126,7 @@ export function ExpandablePanel({
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            className="px-3.5 py-1.5 border-t border-border/60 bg-muted/25 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-between gap-2 cursor-pointer transition-colors shrink-0"
+            className="px-3.5 py-2 border-t border-border/60 bg-muted/25 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-between gap-2 cursor-pointer transition-colors shrink-0"
           >
             <span className="truncate">{footerHint}</span>
             <Maximize2 className="w-3 h-3 shrink-0" />

@@ -181,10 +181,10 @@ export function SettingsPanel() {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5 text-xs">
+        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5 text-[13px]">
           {/* 1. Lichess Account */}
           <section className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-foreground">
+            <h3 className="text-[13px] font-semibold text-foreground">
               Lichess account
             </h3>
             <form onSubmit={handleSaveUsername} className="flex gap-1.5">
@@ -195,7 +195,7 @@ export function SettingsPanel() {
                 aria-label="Lichess username"
                 className="flex-1"
               />
-              <Button type="submit" size="sm" variant="default" className="h-8 px-3">
+              <Button type="submit" size="sm" variant="default" className="h-9 px-3.5">
                 {savedNotice ? <Check className="w-3.5 h-3.5" /> : "Save"}
               </Button>
             </form>
@@ -250,7 +250,7 @@ export function SettingsPanel() {
 
           {/* 2. Theme & Navigation */}
           <section className="space-y-2.5 pt-3 border-t border-border">
-            <h3 className="text-xs font-semibold text-foreground">
+            <h3 className="text-[13px] font-semibold text-foreground">
               Appearance
             </h3>
             <div className="grid grid-cols-2 gap-2">
@@ -269,7 +269,7 @@ export function SettingsPanel() {
                 </span>
                 <div>
                   <div className="font-semibold text-xs">Dark</div>
-                  <div className="text-[10px] text-muted-foreground">Neutral dark</div>
+                  <div className="text-xs text-muted-foreground">Neutral dark</div>
                 </div>
               </button>
               <button
@@ -287,7 +287,7 @@ export function SettingsPanel() {
                 </span>
                 <div>
                   <div className="font-semibold text-xs">Light</div>
-                  <div className="text-[10px] text-muted-foreground">Crisp daylight</div>
+                  <div className="text-xs text-muted-foreground">Crisp daylight</div>
                 </div>
               </button>
             </div>
@@ -324,12 +324,12 @@ export function SettingsPanel() {
 
           {/* 3. Board Colors, Piece Style & Border */}
           <section className="space-y-3 pt-3 border-t border-border">
-            <h3 className="text-xs font-semibold text-foreground">
+            <h3 className="text-[13px] font-semibold text-foreground">
               Chess board
             </h3>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Board color</div>
+              <div className="text-xs font-medium mb-1.5">Board color</div>
               <div className="grid grid-cols-5 gap-1.5">
                 {BOARD_THEME_OPTIONS.map((t) => {
                   const active = settings.boardTheme === t.value;
@@ -359,7 +359,7 @@ export function SettingsPanel() {
             </div>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Piece style</div>
+              <div className="text-xs font-medium mb-1.5">Piece style</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PIECE_STYLE_OPTIONS.map((p) => {
                   const active = settings.pieceStyle === p.value;
@@ -391,7 +391,7 @@ export function SettingsPanel() {
                       </span>
                       <div className="min-w-0">
                         <div className="font-semibold text-[11px] leading-tight">{p.label}</div>
-                        <div className="text-[10px] text-muted-foreground truncate">{p.desc}</div>
+                        <div className="text-xs text-muted-foreground truncate">{p.desc}</div>
                       </div>
                     </button>
                   );
@@ -400,7 +400,7 @@ export function SettingsPanel() {
             </div>
 
             <div>
-              <div className="text-[11px] font-medium mb-1.5">Board border</div>
+              <div className="text-xs font-medium mb-1.5">Board border</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {BORDER_OPTIONS.map((b) => (
                   <button
@@ -422,7 +422,7 @@ export function SettingsPanel() {
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-medium">Show Coordinates (a–h / 1–8)</span>
+              <span className="text-xs font-medium">Show Coordinates (a–h / 1–8)</span>
               <button
                 type="button"
                 role="switch"
@@ -445,7 +445,7 @@ export function SettingsPanel() {
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium">Move Animation</span>
+              <span className="text-xs font-medium">Move Animation</span>
               <div className="flex items-center gap-0.5 bg-muted border border-border rounded-md p-0.5">
                 {ANIM_OPTIONS.map((a) => (
                   <button
@@ -466,7 +466,7 @@ export function SettingsPanel() {
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-medium inline-flex items-center gap-1.5">
+              <span className="text-xs font-medium inline-flex items-center gap-1.5">
                 {settings.soundEnabled ? (
                   <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
                 ) : (
@@ -496,7 +496,7 @@ export function SettingsPanel() {
             </div>
 
             <div className={cn("flex items-center gap-2 transition-opacity", !settings.soundEnabled && "opacity-50")}>
-              <span className="text-[10px] text-muted-foreground shrink-0 w-12">Volume</span>
+              <span className="text-xs text-muted-foreground shrink-0 w-12">Volume</span>
               <input
                 type="range"
                 min={0}
@@ -525,12 +525,12 @@ export function SettingsPanel() {
 
           {/* 4. Defaults (Filters & Engine) */}
           <section className="space-y-2.5 pt-3 border-t border-border">
-            <h3 className="text-xs font-semibold text-foreground">
+            <h3 className="text-[13px] font-semibold text-foreground">
               Defaults
             </h3>
             <div className="grid grid-cols-3 gap-2">
               <label className="space-y-1">
-                <span className="text-[10px] text-muted-foreground">Speed</span>
+                <span className="text-xs text-muted-foreground">Speed</span>
                 <select
                   value={settings.defaultFilters.speed}
                   onChange={(e) =>
@@ -551,7 +551,7 @@ export function SettingsPanel() {
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-muted-foreground">Color</span>
+                <span className="text-xs text-muted-foreground">Color</span>
                 <select
                   value={settings.defaultFilters.color}
                   onChange={(e) =>
@@ -570,7 +570,7 @@ export function SettingsPanel() {
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-muted-foreground">Range</span>
+                <span className="text-xs text-muted-foreground">Range</span>
                 <select
                   value={settings.defaultFilters.days}
                   onChange={(e) =>
@@ -593,7 +593,7 @@ export function SettingsPanel() {
 
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
-                <span className="text-[10px] text-muted-foreground">Default Engine Depth</span>
+                <span className="text-xs text-muted-foreground">Default Engine Depth</span>
                 <select
                   value={settings.defaultDepth}
                   onChange={(e) => updateSettings({ defaultDepth: Number(e.target.value) })}
@@ -607,7 +607,7 @@ export function SettingsPanel() {
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-muted-foreground">Default MultiPV Lines</span>
+                <span className="text-xs text-muted-foreground">Default MultiPV Lines</span>
                 <select
                   value={settings.defaultMultiPv}
                   onChange={(e) => updateSettings({ defaultMultiPv: Number(e.target.value) })}

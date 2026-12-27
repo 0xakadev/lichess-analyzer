@@ -28,7 +28,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
   return (
     <h3
       data-slot="card-title"
-      className={cn("font-heading leading-none font-semibold tracking-[-0.025em] text-sm", className)}
+      className={cn("font-heading leading-none font-semibold tracking-[-0.025em] text-[15px]", className)}
       {...props}
     />
   );
@@ -38,7 +38,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
     <p
       data-slot="card-description"
-      className={cn("text-muted-foreground text-xs", className)}
+      className={cn("text-muted-foreground text-[13px]", className)}
       {...props}
     />
   );

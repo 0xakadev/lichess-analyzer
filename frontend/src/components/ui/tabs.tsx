@@ -19,7 +19,7 @@ function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimi
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        "inline-flex h-8 w-fit items-center justify-center rounded-lg bg-panel dark:bg-[#262626] p-0.5 text-muted-foreground border border-border",
+        "inline-flex h-9 w-fit items-center justify-center rounded-lg bg-panel dark:bg-[#262626] p-0.5 text-muted-foreground border border-border",
         className
       )}
       {...props}
@@ -32,7 +32,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.98] focus-visible:border-ring focus-visible:ring-ring/40 focus-visible:ring-[2px] cursor-pointer outline-none disabled:pointer-events-none disabled:opacity-50 hover:text-foreground data-[state=active]:bg-card dark:data-[state=active]:bg-[#363636] data-[state=active]:text-foreground data-[state=active]:shadow-none",
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3.5 py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow,transform] duration-[160ms] ease-[var(--ease-out)] active:scale-[0.98] focus-visible:border-ring focus-visible:ring-ring/40 focus-visible:ring-[2px] cursor-pointer outline-none disabled:pointer-events-none disabled:opacity-50 hover:text-foreground data-[state=active]:bg-card dark:data-[state=active]:bg-[#363636] data-[state=active]:text-foreground data-[state=active]:shadow-none",
         className
       )}
       {...props}
