@@ -21,7 +21,7 @@ export function SyncBanner() {
       <div
         role="status"
         aria-live="polite"
-        className="ui-banner-enter bg-panel/85 dark:bg-[#131313]/90 backdrop-blur-md border-b border-[#1a5cff]/30"
+        className="ui-banner-enter bg-panel/90 dark:bg-[#282828]/95 backdrop-blur-md border-b border-border"
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-3 text-xs">
           <Loader2 className="w-4 h-4 animate-spin text-brand shrink-0" />

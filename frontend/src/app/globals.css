@@ -53,7 +53,7 @@
 }
 
 :root {
-  --radius: 1rem;
+  --radius: 0.75rem;
   --background: #ffffff;
   --foreground: #111111;
   --panel: #f4f4f4;
@@ -61,7 +61,7 @@
   --card-foreground: #111111;
   --popover: #ffffff;
   --popover-foreground: #111111;
-  --primary: #1a5cff;
+  --primary: #212121;
   --primary-foreground: #ffffff;
   --secondary: #f4f4f4;
   --secondary-foreground: #111111;
@@ -71,8 +71,8 @@
   --accent-foreground: #111111;
   --destructive: #f4525f;
   --border: #e5e5e5;
-  --input: #e5e5e5;
-  --ring: #1a5cff;
+  --input: #dcdcdc;
+  --ring: #525252;
   --electric: #1a5cff;
   --cited-green: #22a447;
   --cited-red: #f4525f;
@@ -81,36 +81,36 @@
   --chart-3: #f59e0b;
   --chart-4: #8b5cf6;
   --chart-5: #f4525f;
-  --sidebar: #ffffff;
+  --sidebar: #fafafa;
   --sidebar-foreground: #111111;
-  --sidebar-primary: #1a5cff;
+  --sidebar-primary: #212121;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f4f4f4;
+  --sidebar-accent: #efefef;
   --sidebar-accent-foreground: #111111;
   --sidebar-border: #e5e5e5;
-  --sidebar-ring: #1a5cff;
+  --sidebar-ring: #525252;
 }
 
 .dark {
-  --background: #0a0a0a;
-  --foreground: #ededed;
-  --panel: #131313;
-  --card: #161616;
-  --card-foreground: #ededed;
-  --popover: #1a1a1a;
-  --popover-foreground: #ededed;
-  --primary: #1a5cff;
-  --primary-foreground: #ffffff;
-  --secondary: #1f1f1f;
-  --secondary-foreground: #ededed;
-  --muted: #1a1a1a;
-  --muted-foreground: #9a9a9a;
-  --accent: #222222;
-  --accent-foreground: #ededed;
+  --background: #212121;
+  --foreground: #f2f2f2;
+  --panel: #282828;
+  --card: #2a2a2a;
+  --card-foreground: #f2f2f2;
+  --popover: #2e2e2e;
+  --popover-foreground: #f2f2f2;
+  --primary: #f4f4f5;
+  --primary-foreground: #171717;
+  --secondary: #303030;
+  --secondary-foreground: #f2f2f2;
+  --muted: #2d2d2d;
+  --muted-foreground: #a3a3a3;
+  --accent: #383838;
+  --accent-foreground: #f2f2f2;
   --destructive: #f4525f;
-  --border: rgb(255 255 255 / 0.09);
-  --input: rgb(255 255 255 / 0.12);
-  --ring: #1a5cff;
+  --border: rgb(255 255 255 / 0.10);
+  --input: rgb(255 255 255 / 0.14);
+  --ring: rgb(255 255 255 / 0.35);
   --electric: #1a5cff;
   --cited-green: #22a447;
   --cited-red: #f4525f;
@@ -119,21 +119,21 @@
   --chart-3: #f59e0b;
   --chart-4: #8b5cf6;
   --chart-5: #f4525f;
-  --sidebar: #0e0e0e;
-  --sidebar-foreground: #ededed;
-  --sidebar-primary: #1a5cff;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1c1c1c;
-  --sidebar-accent-foreground: #ededed;
+  --sidebar: #1c1c1c;
+  --sidebar-foreground: #f2f2f2;
+  --sidebar-primary: #f4f4f5;
+  --sidebar-primary-foreground: #171717;
+  --sidebar-accent: #2c2c2c;
+  --sidebar-accent-foreground: #f2f2f2;
   --sidebar-border: rgb(255 255 255 / 0.09);
-  --sidebar-ring: #1a5cff;
+  --sidebar-ring: rgb(255 255 255 / 0.35);
 }
 
 @layer base {
   :root {
     color-scheme: light;
     --brand: var(--primary);
-    --brand-hover: #2b68ff;
+    --brand-hover: #303030;
     --chart-grid: #ececec;
     --bar-white: #94a3b8;
     --bar-black: #334155;
@@ -143,7 +143,8 @@
   }
   .dark {
     color-scheme: dark;
-    --chart-grid: rgb(255 255 255 / 0.07);
+    --brand-hover: #e4e4e7;
+    --chart-grid: rgb(255 255 255 / 0.08);
     --bar-white: #e5e5e5;
     --bar-black: #737373;
   }
@@ -199,83 +200,82 @@
 .panel {
   background-color: var(--card);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 14px 32px -22px rgb(0 0 0 / 0.16);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 
 .dark .panel {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 18px 36px -22px rgb(0 0 0 / 0.65);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
 }
 
 .panel-elevated {
   background-color: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 12px;
 }
 
-/* --- Cited (Aceternity AI Visibility) Signature Surfaces & Buttons --- */
-.cited-cta-pill {
-  border: 1.5px solid transparent;
-  background:
-    linear-gradient(180deg, #333333 0%, #1d1d1d 100%) padding-box,
-    conic-gradient(from 180deg, #0a4bff 0deg, #3d8bff 110deg, #8fd3ff 200deg, #1a5cff 280deg, #0a4bff 360deg) border-box;
-  color: #fafafa;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), 0 8px 22px -8px rgb(26 92 255 / 0.55);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .cited-cta-pill:hover {
-    background:
-      linear-gradient(180deg, #3b3b3b 0%, #242424 100%) padding-box,
-      conic-gradient(from 180deg, #0a4bff 0deg, #3d8bff 110deg, #8fd3ff 200deg, #1a5cff 280deg, #0a4bff 360deg) border-box;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 10px 26px -8px rgb(26 92 255 / 0.68);
-  }
-}
-
+/* --- Clean Monochrome Primary Buttons & Concentric Bento Surfaces --- */
+.cited-cta-pill,
 .cited-blue-pill {
-  background-color: #1a5cff;
+  background-color: #212121;
   color: #ffffff;
-  box-shadow: 0 0 0 1px #0a4bff, inset 0 1px 0 rgb(255 255 255 / 0.24), 0 8px 20px -8px rgb(26 92 255 / 0.58);
+  border: 1px solid #212121;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.dark .cited-cta-pill,
+.dark .cited-blue-pill {
+  background-color: #f4f4f5;
+  color: #171717;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .cited-cta-pill:hover,
   .cited-blue-pill:hover {
-    background-color: #2b68ff;
-    box-shadow: 0 0 0 1px #1a5cff, inset 0 1px 0 rgb(255 255 255 / 0.28), 0 10px 24px -8px rgb(26 92 255 / 0.68);
+    background-color: #303030;
+    border-color: #303030;
+  }
+  .dark .cited-cta-pill:hover,
+  .dark .cited-blue-pill:hover {
+    background-color: #e4e4e7;
+    border-color: #e4e4e7;
   }
 }
 
 .cited-bento {
   background-color: var(--panel);
-  border-radius: 24px;
+  border-radius: 18px;
   box-shadow: 0 0 0 1px var(--border);
 }
 
 .dark .cited-bento {
-  background-color: #131313;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  background-color: #282828;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
 }
 
 .cited-bento-dark {
-  background-color: #111111;
-  color: #ededed;
-  border-radius: 24px;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 18px 40px -22px rgb(0 0 0 / 0.45);
+  background-color: #212121;
+  color: #f2f2f2;
+  border-radius: 18px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
 }
 
 .dark .cited-bento-dark {
-  background-color: #161616;
+  background-color: #282828;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
 }
 
 .cited-inner-card {
   background-color: var(--card);
-  border-radius: 16px;
-  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.04);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .dark .cited-inner-card {
-  background-color: #1a1a1a;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  background-color: #313131;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
 .tabular-nums {
@@ -543,14 +543,14 @@
 
 @media (hover: hover) and (pointer: fine) {
   .ui-card-interactive:hover {
-    border-color: rgb(26 92 255 / 0.35);
-    box-shadow: 0 0 0 1px rgb(26 92 255 / 0.28), 0 14px 30px -18px rgb(0 0 0 / 0.22);
+    border-color: rgb(0 0 0 / 0.18);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.06);
     background-color: color-mix(in oklch, var(--card) 92%, var(--accent));
   }
   .dark .ui-card-interactive:hover {
-    border-color: rgb(255 255 255 / 0.16);
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.08), 0 18px 34px -20px rgb(0 0 0 / 0.72);
-    background-color: #171717;
+    border-color: rgb(255 255 255 / 0.18);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16), 0 2px 10px rgb(0 0 0 / 0.25);
+    background-color: #2f2f2f;
   }
 }
 

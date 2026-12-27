@@ -596,10 +596,10 @@ export function GameReviewClient({
 
   const boardCardClass =
     settings.boardBorder === "framed"
-      ? "rounded-[16px] p-[4px] gap-[4px] border border-border bg-panel dark:bg-[#161616] shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_40px_-20px_rgba(0,0,0,0.75)] flex items-stretch"
+      ? "rounded-[14px] p-[4px] gap-[4px] border border-border bg-panel dark:bg-[#282828] shadow-[0_2px_8px_rgb(0_0_0/0.10)] dark:shadow-[0_4px_14px_rgb(0_0_0/0.30)] flex items-stretch"
       : settings.boardBorder === "minimal"
-        ? "rounded-[12px] overflow-hidden border border-border bg-card shadow-none flex items-stretch"
-        : "rounded-[14px] overflow-hidden border border-border bg-card shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] dark:shadow-[0_18px_42px_-18px_rgba(0,0,0,0.78)] flex items-stretch";
+        ? "rounded-[10px] overflow-hidden border border-border bg-card shadow-none flex items-stretch"
+        : "rounded-[12px] overflow-hidden border border-border bg-card shadow-[0_2px_8px_rgb(0_0_0/0.10)] dark:shadow-[0_4px_14px_rgb(0_0_0/0.30)] flex items-stretch";
 
   return (
     <div className="max-w-[1260px] mx-auto w-full">

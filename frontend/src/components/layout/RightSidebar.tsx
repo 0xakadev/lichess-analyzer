@@ -70,7 +70,7 @@ export function RightSidebar() {
   return (
     <>
       {/* Mobile Top Bar (< md) */}
-      <header className="md:hidden order-first sticky top-0 z-40 h-12 bg-white/82 dark:bg-[#161616]/82 border-b border-border px-3 flex items-center justify-between gap-2 backdrop-blur-md">
+      <header className="md:hidden order-first sticky top-0 z-40 h-12 bg-white/90 dark:bg-[#212121]/92 border-b border-border px-3 flex items-center justify-between gap-2 backdrop-blur-md">
         <Link href="/" className="flex items-center gap-2 shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="lichess.coach" className="w-6 h-6 rounded-[5px] shrink-0" />
@@ -172,7 +172,7 @@ export function RightSidebar() {
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="flex-1">{label}</span>
-                      {active && <span className="w-1.5 h-1.5 rounded-full bg-[#1a5cff] shrink-0" />}
+                      {active && <span className="w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />}
                     </Link>
                   );
                 })}
@@ -282,7 +282,7 @@ export function RightSidebar() {
                   <Icon className="w-4 h-4 shrink-0" />
                   {!collapsed && <span className="flex-1">{label}</span>}
                   {!collapsed && active && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#1a5cff] shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-foreground shrink-0" />
                   )}
                 </Link>
               );
@@ -339,7 +339,7 @@ export function RightSidebar() {
                 type="button"
                 onClick={() => setSettingsOpen(true)}
                 title="Manage Lichess account & preferences"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-muted/60 hover:bg-accent border border-border text-xs cursor-pointer transition-colors"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-muted/60 hover:bg-accent border border-border text-xs cursor-pointer transition-colors"
               >
                 <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                 <span className="font-medium text-foreground truncate flex-1 text-left">
@@ -354,7 +354,7 @@ export function RightSidebar() {
                   onClick={() => void (isSyncing ? cancelSync() : triggerSync(false))}
                   title={isSyncing ? "Click to cancel sync" : "Sync new games from Lichess"}
                   className={cn(
-                    "flex-1 h-8",
+                    "flex-1 h-7",
                     isSyncing &&
                       "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/20"
                   )}
@@ -379,7 +379,7 @@ export function RightSidebar() {
                   disabled={isSyncing}
                   title="Full re-sync all games"
                   aria-label="Full re-sync"
-                  className="size-8 shrink-0"
+                  className="size-7 shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </Button>
@@ -390,7 +390,7 @@ export function RightSidebar() {
                   variant="outline"
                   size="sm"
                   onClick={toggleColorTheme}
-                  className="h-8 px-2"
+                  className="h-7 px-2"
                 >
                   {colorTheme === "dark" ? (
                     <Sun className="w-3.5 h-3.5" />
@@ -403,7 +403,7 @@ export function RightSidebar() {
                   variant="outline"
                   size="sm"
                   onClick={() => setSettingsOpen(true)}
-                  className="h-8 px-2"
+                  className="h-7 px-2"
                 >
                   <Settings className="w-3.5 h-3.5" />
                   Settings

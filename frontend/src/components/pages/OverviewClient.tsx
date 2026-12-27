@@ -252,13 +252,13 @@ export function OverviewClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="brand" asChild>
+          <Button variant="brand" size="sm" asChild>
             <Link href="/patterns?tab=drills">
               <Play className="w-3.5 h-3.5" />
               Practice mistakes
             </Link>
           </Button>
-          <Button variant="outline" asChild>
+          <Button variant="outline" size="sm" asChild>
             <Link href="/losses">
               <ShieldAlert className="w-3.5 h-3.5 text-[#f4525f]" />
               Loss autopsy
@@ -315,7 +315,7 @@ export function OverviewClient({
                 <Link
                   key={sp}
                   href={`/reports?speed=${sp}`}
-                  className="block rounded-[24px] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  className="block rounded-[18px] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40"
                 >
                   <div className="cited-bento ui-card-interactive h-full p-3.5 flex flex-col justify-between gap-3">
                     <div className="cited-inner-card px-3 py-2.5 space-y-2">
@@ -366,7 +366,7 @@ export function OverviewClient({
           {data.insights.length > 0 && (
             <div className="mb-3.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-foreground mb-2">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#1a5cff]" />
+                <AlertTriangle className="w-3.5 h-3.5 text-muted-foreground" />
                 Priority fixes
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -387,7 +387,7 @@ export function OverviewClient({
                     <Link
                       key={ins.id}
                       href={ins.href}
-                      className="block rounded-[24px] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="block rounded-[18px] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40"
                     >
                       <div className="cited-bento ui-card-interactive h-full p-4 flex flex-col justify-between gap-3">
                         <div>
@@ -418,7 +418,7 @@ export function OverviewClient({
             <ExpandablePanel
               title="Rating Progression"
               subtitle="Click a point to review"
-              icon={<TrendingUp className="w-3.5 h-3.5 text-[#1a5cff]" />}
+              icon={<TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />}
               className="lg:col-span-2"
               expandedContent={<RatingChart data={data.ratingHistory} height={460} />}
             >
@@ -428,11 +428,11 @@ export function OverviewClient({
             <div className="cited-bento-dark p-4 sm:p-5 flex flex-col justify-between gap-4">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[#9a9a9a]">
-                    <BarChart3 className="w-3.5 h-3.5 text-[#1a5cff]" />
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#a3a3a3]">
+                    <BarChart3 className="w-3.5 h-3.5 text-[#a3a3a3]" />
                     <span>Accuracy &amp; Move Quality</span>
                   </div>
-                  <span className="inline-flex items-center rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-mono text-[#c9c9c9] tabular-nums">
+                  <span className="inline-flex items-center rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-mono text-[#d4d4d4] tabular-nums">
                     ACPL {s.avgAcpl ?? "—"}
                   </span>
                 </div>
@@ -452,14 +452,14 @@ export function OverviewClient({
                   ].map((ph) => (
                     <div key={ph.label}>
                       <div className="flex justify-between text-[11px] mb-1">
-                        <span className="text-[#9a9a9a]">{ph.label}</span>
-                        <span className="tabular-nums font-medium text-[#ededed]">
+                        <span className="text-[#a3a3a3]">{ph.label}</span>
+                        <span className="tabular-nums font-medium text-[#f2f2f2]">
                           {ph.val !== null ? `${ph.val}%` : "—"}
                         </span>
                       </div>
                       <Progress
                         value={ph.val ?? 0}
-                        className="bg-[#2a2a2a]"
+                        className="bg-white/12"
                         indicatorClassName={ph.cls}
                       />
                     </div>

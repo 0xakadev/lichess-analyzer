@@ -80,8 +80,8 @@ export function ExpandablePanel({
 
   return (
     <>
-      <Card className={cn("rounded-[24px] overflow-hidden flex flex-col", className)}>
-        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-panel/50 dark:bg-[#131313]/70">
+      <Card className={cn("rounded-[18px] overflow-hidden flex flex-col", className)}>
+        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-panel/50 dark:bg-[#262626]/70">
           <div className="flex items-center gap-2 min-w-0">
             {icon && <span className="shrink-0 flex items-center">{icon}</span>}
             <h3 className="font-heading text-xs font-semibold tracking-tight text-foreground truncate">
@@ -143,7 +143,7 @@ export function ExpandablePanel({
           aria-label={typeof title === "string" ? title : "Expanded panel"}
         >
           <div
-            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-[28px] shadow-2xl flex flex-col overflow-hidden"
+            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-[20px] shadow-xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-muted/30">
