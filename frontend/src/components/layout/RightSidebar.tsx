@@ -126,7 +126,7 @@ export function RightSidebar() {
         <aside
           data-open={mobileOpen ? "true" : "false"}
           aria-label="Mobile navigation drawer"
-          className="ui-drawer-panel w-64 h-full bg-card border-l border-border shadow-2xl flex flex-col justify-between p-3"
+          className="ui-drawer-panel w-64 h-full bg-card border-l border-border shadow-sm flex flex-col justify-between p-3"
           onClick={(e) => e.stopPropagation()}
         >
             <div className="space-y-3">

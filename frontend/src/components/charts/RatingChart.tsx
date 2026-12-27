@@ -104,7 +104,7 @@ function RatingChartInner({
               backgroundColor: "var(--popover)",
               border: "1px solid var(--border)",
               borderRadius: 14,
-              boxShadow: "0 12px 32px -12px rgba(0,0,0,0.28)",
+              boxShadow: "0 1px 3px rgba(0,0,0,0.14)",
               fontSize: 12,
               color: "var(--popover-foreground)",
             }}

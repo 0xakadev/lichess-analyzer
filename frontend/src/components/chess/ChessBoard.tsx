@@ -462,7 +462,7 @@ function ChessBoardInner({
       ? "rounded-[5px] p-[3px] bg-card border border-border shadow-sm"
       : settings.boardBorder === "minimal"
         ? "rounded-[3px] overflow-hidden border border-border shadow-none"
-        : "rounded-[4px] overflow-hidden border border-black/15 dark:border-white/15 shadow-sm dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)]";
+        : "rounded-[4px] overflow-hidden border border-black/15 dark:border-white/15 shadow-sm";
 
   const boardInner = (
     <div
@@ -585,7 +585,7 @@ function ChessBoardInner({
         <div
           key={`banner-${activeFx.id}`}
           aria-hidden="true"
-          className={`pointer-events-none absolute top-[6%] left-1/2 z-35 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-lg backdrop-blur-md whitespace-nowrap chess-fx-banner ${
+          className={`pointer-events-none absolute top-[6%] left-1/2 z-35 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-sm backdrop-blur-md whitespace-nowrap chess-fx-banner ${
             activeFx.banner.tone === "mate"
               ? "border-red-500/60 bg-neutral-950/88 text-white"
               : activeFx.banner.tone === "win"
@@ -659,7 +659,7 @@ function ChessBoardInner({
           aria-label="Choose promotion piece"
         >
           <div
-            className="absolute flex flex-col bg-card/95 border border-border rounded-md shadow-xl overflow-hidden"
+            className="absolute flex flex-col bg-card/95 border border-border rounded-md shadow-sm overflow-hidden"
             style={{
               left: `${promoPos.left}%`,
               width: "12.5%",

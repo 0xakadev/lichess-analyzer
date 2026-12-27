@@ -157,7 +157,7 @@ export function SettingsPanel() {
     >
       <aside
         data-open={settingsOpen ? "true" : "false"}
-        className="ui-drawer-panel w-full max-w-[390px] h-full bg-background dark:bg-[#212121] text-card-foreground border-l border-border shadow-xl flex flex-col"
+        className="ui-drawer-panel w-full max-w-[390px] h-full bg-background dark:bg-[#212121] text-card-foreground border-l border-border shadow-sm flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

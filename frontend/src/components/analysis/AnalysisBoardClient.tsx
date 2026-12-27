@@ -839,10 +839,10 @@ export function AnalysisBoardClient({
 
   const boardCardClass =
     settings.boardBorder === "framed"
-      ? "rounded-[14px] p-[4px] gap-[4px] border border-border bg-panel dark:bg-[#282828] shadow-[0_2px_8px_rgb(0_0_0/0.10)] dark:shadow-[0_4px_14px_rgb(0_0_0/0.30)] flex items-stretch"
+      ? "rounded-[14px] p-[4px] gap-[4px] border border-border bg-panel dark:bg-[#282828] shadow-sm flex items-stretch"
       : settings.boardBorder === "minimal"
         ? "rounded-[10px] overflow-hidden border border-border bg-card shadow-none flex items-stretch"
-        : "rounded-[12px] overflow-hidden border border-border bg-card shadow-[0_2px_8px_rgb(0_0_0/0.10)] dark:shadow-[0_4px_14px_rgb(0_0_0/0.30)] flex items-stretch";
+        : "rounded-[12px] overflow-hidden border border-border bg-card shadow-sm flex items-stretch";
 
   return (
     <div className="max-w-[1260px] mx-auto w-full">

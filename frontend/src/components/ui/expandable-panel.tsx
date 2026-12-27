@@ -143,7 +143,7 @@ export function ExpandablePanel({
           aria-label={typeof title === "string" ? title : "Expanded panel"}
         >
           <div
-            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-[20px] shadow-xl flex flex-col overflow-hidden"
+            className="ui-modal-panel w-full h-full max-w-[1440px] bg-card text-card-foreground border border-border rounded-[20px] shadow-sm flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 shrink-0 bg-muted/30">
