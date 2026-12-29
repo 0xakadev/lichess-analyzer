@@ -1,4 +1,4 @@
-import { getPieceAtFenSquare } from "./evalMath";
+import { getPieceAtFenSquare, winPctFromCpWhite } from "./evalMath";
 import type { Color, Phase, Result, TradeEvent, TradeQuality, TradeType } from "./types";
 import { PIECE_NAMES, PIECE_VALUES } from "./types";
 
@@ -21,6 +21,25 @@ export interface SimpleMoveForTrade {
   materialBlackBefore: number;
 }
 
+export interface TradeContextEvaluation {
+  expectedPointsDelta: number; // -100..+100 from user perspective
+  gaveUpBishopPair: boolean;
+  wonBishopPair: boolean;
+  isQueenlessEndgameTransition: boolean;
+  activeVsUndevelopedNote: string | null;
+  centralTensionResolved: boolean;
+  strategicTag:
+    | "bishop_pair_lost"
+    | "bishop_pair_won"
+    | "queen_trade_ahead"
+    | "queen_trade_behind"
+    | "active_piece_traded"
+    | "central_tension"
+    | "missed_simplification"
+    | "balanced_exchange"
+    | "tactical_loss";
+}
+
 export function classifyTradeType(capturerPiece: string, capturedPiece: string): TradeType {
   if (capturerPiece === "q" && capturedPiece === "q") return "queen_trade";
   if (capturerPiece === "b" && capturedPiece === "n") return "bishop_for_knight";
@@ -37,10 +56,182 @@ export function classifyTradeType(capturerPiece: string, capturedPiece: string):
   return "unequal_trade";
 }
 
-export function classifyTradeQuality(evalDeltaForUserCp: number): TradeQuality {
+/**
+ * Counts bishops for a side directly from a FEN placement string without chess.js overhead.
+ */
+export function countBishopsInFen(fen: string, color: Color): number {
+  if (!fen) return 0;
+  const target = color === "white" ? "B" : "b";
+  const placement = fen.split(" ")[0] ?? "";
+  let count = 0;
+  for (let i = 0; i < placement.length; i++) {
+    if (placement[i] === target) count++;
+  }
+  return count;
+}
+
+export function hasBishopPairInFen(fen: string, color: Color): boolean {
+  return countBishopsInFen(fen, color) >= 2;
+}
+
+function isCentralSquare(sq: string): boolean {
+  return ["c4", "d4", "e4", "f4", "c5", "d5", "e5", "f5", "d6", "e6", "d3", "e3"].includes(sq);
+}
+
+function isHomeSquare(sq: string, piece: string, color: Color): boolean {
+  const rank = color === "white" ? "1" : "8";
+  if (piece === "n") return sq === `b${rank}` || sq === `g${rank}`;
+  if (piece === "b") return sq === `c${rank}` || sq === `f${rank}`;
+  if (piece === "r") return sq === `a${rank}` || sq === `h${rank}`;
+  if (piece === "q") return sq === `d${rank}`;
+  return false;
+}
+
+function isInOpponentHalf(sq: string, color: Color): boolean {
+  const rank = parseInt(sq[1] ?? "0", 10);
+  return color === "white" ? rank >= 5 : rank <= 4;
+}
+
+export function evaluateTradeContext(input: {
+  fenBefore: string;
+  moveFrom: string;
+  moveTo: string;
+  movePiece: string;
+  capturedPiece: string | null;
+  moveColor: Color;
+  recapture: { from: string; to: string; piece: string } | null;
+  userColor: Color;
+  tradeType: TradeType;
+  phase: Phase;
+  materialDiffBefore: number;
+  evalBeforeWhiteCp: number;
+  evalAfterWhiteCp: number;
+  evalDeltaUserCp: number;
+}): TradeContextEvaluation {
+  const {
+    fenBefore,
+    moveFrom,
+    moveTo,
+    movePiece,
+    capturedPiece,
+    moveColor,
+    recapture,
+    userColor,
+    tradeType,
+    phase,
+    materialDiffBefore,
+    evalBeforeWhiteCp,
+    evalAfterWhiteCp,
+    evalDeltaUserCp,
+  } = input;
+
+  const wpBeforeUser =
+    userColor === "white" ? winPctFromCpWhite(evalBeforeWhiteCp) : 100 - winPctFromCpWhite(evalBeforeWhiteCp);
+  const wpAfterUser =
+    userColor === "white" ? winPctFromCpWhite(evalAfterWhiteCp) : 100 - winPctFromCpWhite(evalAfterWhiteCp);
+  const expectedPointsDelta = Math.round((wpAfterUser - wpBeforeUser) * 10) / 10;
+
+  const oppColor: Color = userColor === "white" ? "black" : "white";
+  const userHadPair = hasBishopPairInFen(fenBefore, userColor);
+  const oppHadPair = hasBishopPairInFen(fenBefore, oppColor);
+
+  const userLostBishop =
+    (moveColor === userColor && movePiece === "b" && recapture !== null) ||
+    (moveColor === oppColor && capturedPiece === "b");
+  const oppLostBishop =
+    (moveColor === oppColor && movePiece === "b" && recapture !== null) ||
+    (moveColor === userColor && capturedPiece === "b");
+
+  const gaveUpBishopPair = userHadPair && userLostBishop && !oppLostBishop;
+  const wonBishopPair = oppHadPair && oppLostBishop && !userLostBishop;
+
+  const isQueenlessEndgameTransition = tradeType === "queen_trade" && phase !== "endgame";
+
+  const moverIsUser = moveColor === userColor;
+  let activeVsUndevelopedNote: string | null = null;
+  if (recapture && capturedPiece && movePiece === capturedPiece) {
+    const moverActive = isInOpponentHalf(moveFrom, moveColor) || isCentralSquare(moveFrom);
+    const victimHome = isHomeSquare(moveTo, capturedPiece, moveColor === "white" ? "black" : "white");
+    const recaptureHelpsDevelop = isHomeSquare(recapture.from, recapture.piece, moveColor === "white" ? "black" : "white");
+
+    if (moverIsUser && moverActive && victimHome) {
+      activeVsUndevelopedNote = "You traded an active piece for an undeveloped opponent piece.";
+    } else if (moverIsUser && recaptureHelpsDevelop && phase === "opening") {
+      activeVsUndevelopedNote = "The recapture helped your opponent develop a new piece with tempo.";
+    } else if (!moverIsUser && isHomeSquare(moveFrom, movePiece, oppColor) && (isInOpponentHalf(moveTo, userColor) || isCentralSquare(moveTo))) {
+      activeVsUndevelopedNote = "Your opponent traded off your well-placed active piece.";
+    }
+  }
+
+  const centralTensionResolved =
+    phase !== "endgame" && isCentralSquare(moveTo) && capturedPiece !== null && movePiece !== "q";
+
+  let strategicTag: TradeContextEvaluation["strategicTag"] = "balanced_exchange";
+  if (tradeType === "missed_simplification") {
+    strategicTag = "missed_simplification";
+  } else if (isQueenlessEndgameTransition && materialDiffBefore <= -2) {
+    strategicTag = "queen_trade_behind";
+  } else if (isQueenlessEndgameTransition && materialDiffBefore >= 2) {
+    strategicTag = "queen_trade_ahead";
+  } else if (gaveUpBishopPair && evalDeltaUserCp < 30) {
+    strategicTag = "bishop_pair_lost";
+  } else if (wonBishopPair && evalDeltaUserCp >= -35) {
+    strategicTag = "bishop_pair_won";
+  } else if (evalDeltaUserCp <= -150) {
+    strategicTag = "tactical_loss";
+  } else if (activeVsUndevelopedNote && evalDeltaUserCp < -30) {
+    strategicTag = "active_piece_traded";
+  } else if (centralTensionResolved && evalDeltaUserCp < -35) {
+    strategicTag = "central_tension";
+  }
+
+  return {
+    expectedPointsDelta,
+    gaveUpBishopPair,
+    wonBishopPair,
+    isQueenlessEndgameTransition,
+    activeVsUndevelopedNote,
+    centralTensionResolved,
+    strategicTag,
+  };
+}
+
+/**
+ * Classifies trade quality from centipawn delta (user perspective).
+ * Optionally factors Expected Points delta, phase, bishop-pair concessions,
+ * and queenless endgame transitions when provided.
+ */
+export function classifyTradeQuality(
+  evalDeltaForUserCp: number,
+  context?: {
+    expectedPointsDelta?: number;
+    phase?: Phase;
+    gaveUpBishopPair?: boolean;
+    materialDiffBefore?: number;
+    tradeType?: TradeType;
+  }
+): TradeQuality {
   if (evalDeltaForUserCp >= 40) return "good";
-  if (evalDeltaForUserCp >= -45) return "neutral";
-  if (evalDeltaForUserCp >= -149) return "bad";
+  if (evalDeltaForUserCp >= -45) {
+    // Only downgrade borderline-negative neutral exchanges when Expected Points drop sharply
+    if (context?.expectedPointsDelta !== undefined && context.expectedPointsDelta <= -7.5) {
+      return "bad";
+    }
+    if (context?.gaveUpBishopPair && evalDeltaForUserCp <= -35 && context.phase === "opening") {
+      return "bad";
+    }
+    return "neutral";
+  }
+  if (evalDeltaForUserCp >= -149) {
+    if (
+      context?.expectedPointsDelta !== undefined &&
+      context.expectedPointsDelta <= -18 &&
+      evalDeltaForUserCp <= -120
+    ) {
+      return "blunder";
+    }
+    return "bad";
+  }
   return "blunder";
 }
 
@@ -118,6 +309,10 @@ export function analyzeTradesForGame(
           (PIECE_VALUES[victim.type] ?? 0) >= 3 &&
           (PIECE_VALUES[mover.type] ?? 0) >= 3
         ) {
+          const wpBefore = userColor === "white" ? winPctFromCpWhite(mv.evalBeforeCp) : 100 - winPctFromCpWhite(mv.evalBeforeCp);
+          const wpAfter = userColor === "white" ? winPctFromCpWhite(mv.evalAfterCp) : 100 - winPctFromCpWhite(mv.evalAfterCp);
+          const epDelta = Math.round((wpAfter - wpBefore) * 10) / 10;
+          const isQueenSimp = victim.type === "q" && mover.type === "q";
           trades.push({
             game_id: gameId,
             username_lower: usernameLower,
@@ -141,7 +336,7 @@ export function analyzeTradesForGame(
             best_san: mv.bestSan,
             best_uci: mv.bestUci,
             recapture_san: null,
-            explanation: `Up +${matDiffBefore} material, trading down with ${mv.bestSan ?? mv.bestUci} simplified into an easier win. Playing ${mv.san} gave back ${(drop / 100).toFixed(2)} pawns of advantage.`,
+            explanation: `Up +${matDiffBefore} material in the ${mv.phase}, trading ${isQueenSimp ? "queens" : "pieces"} with ${mv.bestSan ?? mv.bestUci} simplified into an easier win. Playing ${mv.san} gave back ${(drop / 100).toFixed(2)} pawns (${epDelta >= 0 ? "+" : ""}${epDelta.toFixed(1)}% EP).`,
           });
         }
       }
@@ -177,7 +372,30 @@ export function analyzeTradesForGame(
 
     const initiator: "user" | "opponent" = mv.color === userColor ? "user" : "opponent";
     const tradeType = classifyTradeType(mv.piece, mv.captured);
-    const quality = classifyTradeQuality(evalDeltaUser);
+    const ctx = evaluateTradeContext({
+      fenBefore: mv.fenBefore,
+      moveFrom: mv.from,
+      moveTo: mv.to,
+      movePiece: mv.piece,
+      capturedPiece: mv.captured,
+      moveColor: mv.color,
+      recapture,
+      userColor,
+      tradeType,
+      phase: mv.phase,
+      materialDiffBefore: matDiffBefore,
+      evalBeforeWhiteCp: mv.evalBeforeCp,
+      evalAfterWhiteCp: evalAfterSeqWhite,
+      evalDeltaUserCp: evalDeltaUser,
+    });
+
+    const quality = classifyTradeQuality(evalDeltaUser, {
+      expectedPointsDelta: ctx.expectedPointsDelta,
+      phase: mv.phase,
+      gaveUpBishopPair: ctx.gaveUpBishopPair,
+      materialDiffBefore: matDiffBefore,
+      tradeType,
+    });
 
     if (initiator === "user" && quality === "blunder") {
       tradeBlunderPlies.add(mv.ply);
@@ -191,14 +409,39 @@ export function analyzeTradesForGame(
           : "in equal material";
 
     const deltaStr = `${evalDeltaUser >= 0 ? "+" : ""}${(evalDeltaUser / 100).toFixed(2)}`;
+    const epStr = `${ctx.expectedPointsDelta >= 0 ? "+" : ""}${ctx.expectedPointsDelta.toFixed(1)}% EP`;
     const who = initiator === "user" ? "You initiated" : "Opponent initiated";
     const recapText = recapture ? ` (recapture ${recapture.san})` : "";
-    const explanation =
+
+    const notes: string[] = [];
+    if (ctx.isQueenlessEndgameTransition && materialContext === "behind") {
+      notes.push("Trading queens while down material simplifies into a tougher endgame.");
+    } else if (ctx.isQueenlessEndgameTransition && materialContext === "ahead") {
+      notes.push("Transitioning to a queenless endgame reduces opponent counterplay.");
+    }
+    if (ctx.gaveUpBishopPair) {
+      notes.push("Gave up the bishop pair without clearing theirs.");
+    } else if (ctx.wonBishopPair) {
+      notes.push("Eliminated the opponent's bishop pair.");
+    }
+    if (ctx.activeVsUndevelopedNote) {
+      notes.push(ctx.activeVsUndevelopedNote);
+    } else if (ctx.centralTensionResolved && (quality === "bad" || quality === "blunder")) {
+      notes.push("Resolved central tension prematurely.");
+    }
+
+    const base =
       quality === "good"
-        ? `${who} a strong ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval).`
+        ? `${who} a strong ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval, ${epStr}).`
         : quality === "neutral"
-          ? `${who} a balanced ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval).`
-          : `${who} a questionable ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval). ${mv.bestSan && initiator === "user" ? `Engine preferred ${mv.bestSan}.` : ""}`.trim();
+          ? `${who} a balanced ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval, ${epStr}).`
+          : `${who} a ${quality === "blunder" ? "costly" : "questionable"} ${tradeLabel(tradeType).toLowerCase()} with ${mv.san}${recapText} ${matDiffText} (${deltaStr} eval, ${epStr}).`;
+
+    const engineHint =
+      (quality === "bad" || quality === "blunder") && mv.bestSan && initiator === "user"
+        ? `Engine preferred ${mv.bestSan}.`
+        : "";
+    const explanation = [base, ...notes, engineHint].filter(Boolean).join(" ");
 
     trades.push({
       game_id: gameId,
