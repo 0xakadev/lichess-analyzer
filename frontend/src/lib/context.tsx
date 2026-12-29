@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Provider as ReduxProvider } from "react-redux";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { apiGet, apiPost, parseDateRangeTimestamps } from "./api";
+import { apiGet, apiPost, clearApiMemoryCachePrefix, parseDateRangeTimestamps } from "./api";
 import { parseUsernameInput } from "./format";
 import { idbClearPrefix } from "./indexedDbCache";
 import { createQueryClient } from "./queryClient";
@@ -94,6 +94,7 @@ function AppRuntimeBridge({
   const esRef = useRef<EventSource | null>(null);
   const lastSseEventAtRef = useRef<number>(0);
   const lastCompletedAtRef = useRef<number | null>(null);
+  const lastMidSyncRefreshRef = useRef<{ count: number; at: number }>({ count: 0, at: 0 });
   const userInitiatedSyncRef = useRef<boolean>(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filtersRef = useRef<GlobalFilters>(filters);
@@ -121,7 +122,24 @@ function AppRuntimeBridge({
           sidebarCollapsed: initialSidebarCollapsed,
         });
         dispatch(hydrateSettings(hydrated));
-        dispatch(setFiltersAction(hydrated.defaultFilters));
+        const searchParams = new URLSearchParams(window.location.search);
+        const hasUrlFilter = ["speed", "color", "days", "from", "to"].some((k) => {
+          const val = searchParams.get(k);
+          return val !== null && val !== "";
+        });
+        if (!hasUrlFilter) {
+          const current = filtersRef.current;
+          const next = hydrated.defaultFilters;
+          const differs =
+            current.speed !== next.speed ||
+            current.color !== next.color ||
+            current.days !== next.days ||
+            current.from !== next.from ||
+            current.to !== next.to;
+          if (differs) {
+            dispatch(setFiltersAction(next));
+          }
+        }
       } else {
         const savedTheme = window.localStorage.getItem("lichess_coach_board_theme") as BoardTheme | null;
         if (savedTheme) {
@@ -140,10 +158,18 @@ function AppRuntimeBridge({
     (incoming: SyncState) => {
       dispatch(mergeSyncStateAction(incoming));
 
-      if (incoming.status === "running" && incoming.fetchedCount > 0 && incoming.fetchedCount % 60 === 0) {
-        void idbClearPrefix(`/api/users/${encodeURIComponent(incoming.username)}`);
-        void queryClient.invalidateQueries({ queryKey: ["user", incoming.username.toLowerCase()] });
-        dispatch(bumpRefreshAction());
+      if (incoming.status === "running" && incoming.fetchedCount > 0) {
+        const now = Date.now();
+        const prev = lastMidSyncRefreshRef.current;
+        const baseCount = incoming.fetchedCount < prev.count ? 0 : prev.count;
+        if (incoming.fetchedCount - baseCount >= 150 && now - prev.at >= 2500) {
+          lastMidSyncRefreshRef.current = { count: incoming.fetchedCount, at: now };
+          const prefix = `/api/users/${encodeURIComponent(incoming.username)}`;
+          clearApiMemoryCachePrefix(prefix);
+          void idbClearPrefix(prefix);
+          void queryClient.invalidateQueries({ queryKey: ["user", incoming.username.toLowerCase()] });
+          dispatch(bumpRefreshAction());
+        }
       }
 
       if (
@@ -155,9 +181,12 @@ function AppRuntimeBridge({
           userInitiatedSyncRef.current ||
           (lastCompletedAtRef.current !== null && incoming.finishedAt > lastCompletedAtRef.current);
         lastCompletedAtRef.current = incoming.finishedAt;
+        lastMidSyncRefreshRef.current = { count: 0, at: 0 };
         if (wasInitiatedOrNew) {
           userInitiatedSyncRef.current = false;
-          void idbClearPrefix(`/api/users/${encodeURIComponent(incoming.username)}`);
+          const prefix = `/api/users/${encodeURIComponent(incoming.username)}`;
+          clearApiMemoryCachePrefix(prefix);
+          void idbClearPrefix(prefix);
           void queryClient.invalidateQueries({ queryKey: ["user", incoming.username.toLowerCase()] });
           dispatch(bumpRefreshAction());
           showNotice(
@@ -169,6 +198,7 @@ function AppRuntimeBridge({
 
       if (incoming.status === "error" && incoming.error) {
         userInitiatedSyncRef.current = false;
+        lastMidSyncRefreshRef.current = { count: 0, at: 0 };
         showNotice("error", incoming.error);
       }
     },
@@ -183,6 +213,7 @@ function AppRuntimeBridge({
       const prev = syncStateRef.current;
 
       userInitiatedSyncRef.current = true;
+      lastMidSyncRefreshRef.current = { count: 0, at: 0 };
       dispatch(clearSyncNoticeAction());
       dispatch(
         setSyncStateAction({
@@ -281,17 +312,27 @@ function AppRuntimeBridge({
     let cancelled = false;
     userInitiatedSyncRef.current = false;
     lastCompletedAtRef.current = null;
+    lastMidSyncRefreshRef.current = { count: 0, at: 0 };
 
-    void fetch(`/api/users/${encodeURIComponent(username)}/sync/status`, { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<SyncState>) : null))
-      .then((st) => {
-        if (cancelled || !st) return;
-        lastCompletedAtRef.current = st.finishedAt;
-        dispatch(setSyncStateAction(st));
-      })
-      .catch(() => {
-        // ignore
-      });
+    const fetchFallbackStatus = () => {
+      void fetch(`/api/users/${encodeURIComponent(username)}/sync/status`, { cache: "no-store" })
+        .then((r) => (r.ok ? (r.json() as Promise<SyncState>) : null))
+        .then((st) => {
+          if (cancelled || !st || lastSseEventAtRef.current > 0) return;
+          lastCompletedAtRef.current = st.finishedAt;
+          dispatch(setSyncStateAction(st));
+        })
+        .catch(() => {
+          // ignore
+        });
+    };
+
+    if (typeof EventSource === "undefined") {
+      fetchFallbackStatus();
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const es = new EventSource(`/api/users/${encodeURIComponent(username)}/sync/events`);
     esRef.current = es;
@@ -304,6 +345,11 @@ function AppRuntimeBridge({
         // ignore
       }
     });
+    es.onerror = () => {
+      if (!cancelled && lastSseEventAtRef.current === 0) {
+        fetchFallbackStatus();
+      }
+    };
 
     return () => {
       cancelled = true;

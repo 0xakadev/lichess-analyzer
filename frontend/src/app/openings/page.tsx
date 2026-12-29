@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import { OpeningsClient, type OpeningsResponse } from "@/components/pages/OpeningsClient";
 
 export const metadata: Metadata = {
@@ -22,7 +22,7 @@ export default async function OpeningsPage({
 
   const initialData = await fetchBackendServer<OpeningsResponse>(
     `/api/users/${encodeURIComponent(username)}/openings`,
-    { speed: filters.speed, days: filters.days, side: initialSide }
+    buildServerFilterParams(filters, { side: initialSide })
   );
 
   return (

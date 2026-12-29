@@ -4,6 +4,7 @@ const DB_NAME = "lichess_coach_cache_v1";
 const STORE_NAME = "entries";
 const MAX_ENTRIES = 150;
 const DEFAULT_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const IDB_PRUNE_INTERVAL = 25;
 
 interface CachedRecord<T = unknown> {
   key: string;
@@ -13,6 +14,42 @@ interface CachedRecord<T = unknown> {
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let writesSincePrune = 0;
+
+export function resetIdbCacheStateForTests(): void {
+  dbPromise = null;
+  writesSincePrune = 0;
+}
+
+async function pruneOldEntries(db: IDBDatabase): Promise<void> {
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const excess = countReq.result - MAX_ENTRIES;
+        if (excess > 0) {
+          const idx = store.index("updatedAt");
+          let deleted = 0;
+          const cursorReq = idx.openCursor();
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (cursor && deleted < excess) {
+              cursor.delete();
+              deleted++;
+              cursor.continue();
+            }
+          };
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
 
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || typeof window.indexedDB === "undefined") {
@@ -76,32 +113,33 @@ export async function idbSet<T>(key: string, value: T, ttlMs = DEFAULT_TTL_MS): 
         updatedAt: now,
         expiresAt: now + ttlMs,
       } satisfies CachedRecord<T>);
-
-      // Prune oldest records if over cap
-      const countReq = store.count();
-      countReq.onsuccess = () => {
-        const excess = countReq.result - MAX_ENTRIES;
-        if (excess > 0) {
-          const idx = store.index("updatedAt");
-          let deleted = 0;
-          const cursorReq = idx.openCursor();
-          cursorReq.onsuccess = () => {
-            const cursor = cursorReq.result;
-            if (cursor && deleted < excess) {
-              cursor.delete();
-              deleted++;
-              cursor.continue();
-            }
-          };
-        }
-      };
-
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
       resolve();
     }
   });
+
+  writesSincePrune += 1;
+  if (writesSincePrune >= IDB_PRUNE_INTERVAL) {
+    writesSincePrune = 0;
+    await pruneOldEntries(db);
+  }
+}
+
+export function scheduleIdleIdbSet<T>(key: string, value: T, ttlMs = DEFAULT_TTL_MS): void {
+  if (typeof window === "undefined") return;
+  const run = () => {
+    void idbSet(key, value, ttlMs);
+  };
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === "function") {
+    win.requestIdleCallback(run, { timeout: 2000 });
+  } else {
+    setTimeout(run, 0);
+  }
 }
 
 export async function idbDelete(key: string): Promise<void> {

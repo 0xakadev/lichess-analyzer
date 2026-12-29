@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import type { OverviewResponse } from "@/lib/types";
 import { OverviewClient } from "@/components/pages/OverviewClient";
 
@@ -19,7 +19,7 @@ export default async function OverviewPage({
   const { username, filters } = await resolveServerContext(sp);
   const initialData = await fetchBackendServer<OverviewResponse>(
     `/api/users/${encodeURIComponent(username)}/overview`,
-    { speed: filters.speed, color: filters.color, days: filters.days }
+    buildServerFilterParams(filters)
   );
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";

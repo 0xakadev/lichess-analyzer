@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import type { SpeedFilter } from "@/lib/types";
 import { ReportsClient, type ReportsResponse } from "@/components/pages/ReportsClient";
 
@@ -25,7 +25,7 @@ export default async function ReportsPage({
 
   const initialData = await fetchBackendServer<ReportsResponse>(
     `/api/users/${encodeURIComponent(username)}/reports`,
-    { speed: filters.speed, color: filters.color, days: filters.days }
+    buildServerFilterParams(filters)
   );
 
   return (

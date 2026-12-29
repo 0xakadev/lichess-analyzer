@@ -41,6 +41,38 @@ export async function resolveServerContext(sp: RawSearchParams = {}): Promise<{
   return { username, filters: { speed, color, days, from, to } };
 }
 
+export function buildServerFilterParams(
+  filters: GlobalFilters,
+  extra: Record<string, string | number | undefined | null> = {}
+): Record<string, string | number | undefined | null> {
+  let since: number | null = null;
+  let until: number | null = null;
+  if (filters.from) {
+    const ms = Date.parse(`${filters.from}T00:00:00.000Z`);
+    if (Number.isFinite(ms) && ms > 0) since = ms;
+  }
+  if (filters.to) {
+    const ms = Date.parse(`${filters.to}T23:59:59.999Z`);
+    if (Number.isFinite(ms) && ms > 0) until = ms;
+  }
+
+  const params: Record<string, string | number | undefined | null> = {
+    speed: filters.speed && filters.speed !== "all" ? filters.speed : undefined,
+    color: filters.color && filters.color !== "all" ? filters.color : undefined,
+    since: since !== null ? since : undefined,
+    until: until !== null ? until : undefined,
+    days:
+      since === null && until === null && filters.days && filters.days !== "all"
+        ? filters.days
+        : undefined,
+  };
+
+  for (const [k, v] of Object.entries(extra)) {
+    params[k] = v;
+  }
+  return params;
+}
+
 export async function fetchBackendServer<T>(
   path: string,
   params: Record<string, string | number | undefined | null> = {}
