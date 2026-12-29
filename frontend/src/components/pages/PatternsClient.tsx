@@ -4,26 +4,25 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  CheckCircle2,
   ExternalLink,
-  HelpCircle,
   Play,
-  SkipForward,
-  Target,
+  Swords,
   TrendingDown,
   TrendingUp,
-  XCircle,
 } from "lucide-react";
 import { apiGet, filterQuery } from "@/lib/api";
-import { playChessSound } from "@/lib/chessAudio";
-import { useFilters, useSettings } from "@/lib/context";
+import { useFilters } from "@/lib/context";
 import { formatEvalScore, speedLabel } from "@/lib/format";
 import type { GlobalFilters, PatternEventItem } from "@/lib/types";
 import { FilterBar } from "@/components/layout/FilterBar";
 import { TimeControlIcon } from "@/components/chess/ChessComIcon";
-import { ChessBoard, type BoardArrow } from "@/components/chess/ChessBoard";
 import { MiniBoardPreview } from "@/components/chess/MiniBoardPreview";
 import { SpecialChessBadge, patternToSpecialBadge } from "@/components/chess/MoveBadge";
+import {
+  PuzzleBoardTrainer,
+  type MotifCount,
+  type PuzzleDrillItem,
+} from "@/components/chess/PuzzleBoardTrainer";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -51,7 +50,9 @@ export interface PatternsResponse {
   analyzedGames: number;
   mistakes: PatternGroup[];
   missedPatterns: PatternGroup[];
-  drills: PatternEventItem[];
+  drills: PuzzleDrillItem[];
+  motifCounts?: MotifCount[];
+  filteredOutHopelessCount?: number;
 }
 
 export function PatternsClient({
@@ -68,16 +69,9 @@ export function PatternsClient({
   initialType?: string | null;
 }) {
   const { username, filters, refreshTick } = useFilters();
-  const { settings } = useSettings();
   const [tab, setTab] = useState<"mistakes" | "missed" | "drills">(initialTab);
   const [selectedType, setSelectedType] = useState<string | null>(initialType);
-
-  const [drillIdx, setDrillIdx] = useState(0);
-  const [drillStatus, setDrillStatus] = useState<"solving" | "correct" | "wrong" | "revealed">("solving");
-  const [showHint, setShowHint] = useState(false);
-  const [score, setScore] = useState({ solved: 0, attempts: 0 });
-  const [drillFenOverride, setDrillFenOverride] = useState<string | null>(null);
-  const [drillLastMove, setDrillLastMove] = useState<[string, string] | null>(null);
+  const [trainerMotif, setTrainerMotif] = useState<string>("all");
 
   const initialKey = `${initialUsername}:${initialFilters.speed}:${initialFilters.color}:${initialFilters.days}:${initialFilters.from ?? ""}:${initialFilters.to ?? ""}:0`;
   const currentKey = `${username}:${filters.speed}:${filters.color}:${filters.days}:${filters.from ?? ""}:${filters.to ?? ""}:${refreshTick}`;
@@ -99,52 +93,12 @@ export function PatternsClient({
 
   const groups = tab === "mistakes" ? data?.mistakes ?? [] : data?.missedPatterns ?? [];
   const activeGroup = groups.find((g) => g.pattern_type === selectedType) ?? groups[0] ?? null;
-
   const drills = data?.drills ?? [];
-  const currentDrill = drills[drillIdx % Math.max(1, drills.length)] ?? null;
 
-  const resetDrillState = (nextIdx: number) => {
-    setDrillIdx(nextIdx);
-    setDrillStatus("solving");
-    setShowHint(false);
-    setDrillFenOverride(null);
-    setDrillLastMove(null);
+  const jumpToTrainer = (motif = "all") => {
+    setTrainerMotif(motif);
+    setTab("drills");
   };
-
-  const handleDrillMove = (from: string, to: string, san: string, uci: string, fenAfter: string) => {
-    if (!currentDrill) return;
-    if (drillStatus === "correct" || drillStatus === "revealed") return;
-    const opts = { enabled: settings.soundEnabled, volume: settings.soundVolume };
-    setScore((s) => ({ ...s, attempts: s.attempts + 1 }));
-    if (uci.slice(0, 4) === currentDrill.best_uci.slice(0, 4)) {
-      playChessSound(san.endsWith("#") ? "checkmate" : "correct", opts);
-      setDrillStatus("correct");
-      setScore((s) => ({ ...s, solved: s.solved + 1 }));
-      setDrillFenOverride(fenAfter);
-      setDrillLastMove([from, to]);
-    } else {
-      playChessSound("wrong", opts);
-      setDrillStatus("wrong");
-    }
-  };
-
-  const drillArrows: BoardArrow[] = [];
-  if (currentDrill) {
-    if (showHint && drillStatus !== "correct" && drillStatus !== "revealed") {
-      drillArrows.push({
-        orig: currentDrill.best_uci.slice(0, 2),
-        dest: currentDrill.best_uci.slice(0, 2),
-        brush: "yellow",
-      });
-    }
-    if (drillStatus === "revealed" || drillStatus === "correct") {
-      drillArrows.push({
-        orig: currentDrill.best_uci.slice(0, 2),
-        dest: currentDrill.best_uci.slice(2, 4),
-        brush: "green",
-      });
-    }
-  }
 
   const renderExamplesGrid = (rows: PatternEventItem[]) => (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
@@ -195,13 +149,13 @@ export function PatternsClient({
   return (
     <div>
       <PageHeader
-        title="Patterns"
-        subtitle={`Recurring mistakes and drills from ${data?.analyzedGames ?? 0} analyzed games.`}
+        title="Patterns & Puzzle Trainer"
+        subtitle={`Break down recurring leaks and solve tactical puzzles from ${data?.analyzedGames ?? 0} analyzed games.`}
       />
 
       <FilterBar />
 
-      <div className="mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <Tabs
           value={tab}
           onValueChange={(v) => {
@@ -214,10 +168,17 @@ export function PatternsClient({
             <TabsTrigger value="missed">Tactics You Miss ({data?.missedPatterns.length ?? 0})</TabsTrigger>
             <TabsTrigger value="drills">
               <Play className="w-3.5 h-3.5 text-brand" />
-              Drill Your Own Mistakes ({drills.length})
+              Solve Your Missed Tactics ({drills.length})
             </TabsTrigger>
           </TabsList>
         </Tabs>
+
+        {tab !== "drills" && drills.length > 0 && (
+          <Button variant="brand" size="sm" onClick={() => jumpToTrainer("all")}>
+            <Swords className="w-3.5 h-3.5" />
+            Launch Puzzle Trainer
+          </Button>
+        )}
       </div>
 
       {loading && !data ? (
@@ -303,10 +264,27 @@ export function PatternsClient({
                         </strong>
                       </div>
                     </div>
-                    <Badge variant="outline" className="text-[10px] py-0.5 px-2 font-normal">
-                      Recent 30: <strong className="tabular-nums mx-0.5">{activeGroup.recentRate ?? 0}/10g</strong> vs
-                      Earlier: <strong className="tabular-nums ml-0.5">{activeGroup.olderRate ?? 0}/10g</strong>
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="text-[10px] py-0.5 px-2 font-normal">
+                        Recent: <strong className="tabular-nums mx-0.5">{activeGroup.recentRate ?? 0}/10g</strong> vs
+                        Earlier: <strong className="tabular-nums ml-0.5">{activeGroup.olderRate ?? 0}/10g</strong>
+                      </Badge>
+                      {drills.some(
+                        (d) =>
+                          d.pattern_type === activeGroup.pattern_type ||
+                          (d.motifs && d.motifs.includes(activeGroup.pattern_type))
+                      ) && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="h-6 text-[11px] px-2"
+                          onClick={() => jumpToTrainer(activeGroup.pattern_type)}
+                        >
+                          <Play className="w-3 h-3 text-brand" />
+                          Train this motif
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-xs text-foreground/90 bg-secondary/60 p-2 rounded-lg border border-border">
                     <strong className="text-foreground">Habit:</strong> {activeGroup.tip}
@@ -333,124 +311,12 @@ export function PatternsClient({
       )}
 
       {data && tab === "drills" && (
-        <div>
-          {!currentDrill ? (
-            <Card className="p-8 text-center text-sm text-muted-foreground">
-              Not enough analyzed positions yet to build drills. Sync more games or run Stockfish analysis on a game!
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,560px)_1fr] gap-5 items-start">
-              <div>
-                <ChessBoard
-                  fen={drillFenOverride ?? currentDrill.fen_before}
-                  orientation={currentDrill.user_color}
-                  lastMove={drillLastMove}
-                  arrows={drillArrows}
-                  interactive={drillStatus === "solving" || drillStatus === "wrong"}
-                  onMove={handleDrillMove}
-                />
-              </div>
-
-              <Card>
-                <CardContent className="p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-border pb-3">
-                    <div className="flex items-center gap-2">
-                      <Target className="w-4 h-4 text-brand" />
-                      <span className="font-heading font-bold text-sm">
-                        Drill {(drillIdx % drills.length) + 1} of {drills.length}
-                      </span>
-                    </div>
-                    <div className="text-xs font-mono text-muted-foreground">
-                      Score: <strong className="text-emerald-600 dark:text-emerald-400">{score.solved}</strong>/
-                      {score.attempts}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <SpecialChessBadge
-                        type={patternToSpecialBadge(currentDrill.pattern_type)}
-                        size="sm"
-                        showLabel={false}
-                      />
-                      <Badge variant="brand" className="uppercase tracking-wider">
-                        {currentDrill.label ?? currentDrill.pattern_type}
-                      </Badge>
-                    </div>
-                    <h2 className="font-heading text-base font-bold mt-2">
-                      Find the best move for <span className="capitalize">{currentDrill.user_color}</span>
-                    </h2>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      From your {speedLabel(currentDrill.speed)} game vs{" "}
-                      <strong className="text-foreground">{currentDrill.opponent_name ?? "Opponent"}</strong>
-                      {currentDrill.opening_name ? ` (${currentDrill.opening_name})` : ""} — move{" "}
-                      {Math.floor(currentDrill.ply / 2) + 1}.
-                    </p>
-                  </div>
-
-                  {drillStatus === "solving" && (
-                    <p className="text-xs text-muted-foreground bg-muted/50 p-3 rounded-lg border border-border">
-                      In the real game, you played{" "}
-                      <strong className="text-red-600 dark:text-red-400 font-mono">{currentDrill.played_san}</strong>{" "}
-                      (which cost <strong>{(currentDrill.cp_loss / 100).toFixed(1)}</strong> pawns). Play a better move on the board!
-                    </p>
-                  )}
-
-                  {drillStatus === "wrong" && (
-                    <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/40 text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
-                      <XCircle className="w-4 h-4 shrink-0" />
-                      Not the engine&apos;s best move — try again or use a hint!
-                    </div>
-                  )}
-
-                  {(drillStatus === "correct" || drillStatus === "revealed") && (
-                    <div
-                      className={cn(
-                        "p-3 rounded-lg border text-xs space-y-1.5",
-                        drillStatus === "correct"
-                          ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
-                          : "bg-muted/50 border-border text-foreground/90"
-                      )}
-                    >
-                      <div className="font-bold flex items-center gap-1.5">
-                        {drillStatus === "correct" && <CheckCircle2 className="w-4 h-4" />}
-                        Best move: <span className="font-mono text-sm">{currentDrill.best_san}</span>
-                      </div>
-                      <p className="leading-relaxed">{currentDrill.explanation}</p>
-                      {currentDrill.variation && (
-                        <div className="text-[11px] font-mono text-muted-foreground">
-                          Line: {currentDrill.variation.split(/\s+/).slice(0, 6).join(" ")}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {drillStatus !== "correct" && drillStatus !== "revealed" && (
-                      <>
-                        <Button variant="secondary" onClick={() => setShowHint(true)}>
-                          <HelpCircle className="w-3.5 h-3.5" />
-                          Hint (Highlight Piece)
-                        </Button>
-                        <Button variant="outline" onClick={() => setDrillStatus("revealed")}>
-                          Reveal Solution
-                        </Button>
-                      </>
-                    )}
-                    <Button variant="brand" onClick={() => resetDrillState((drillIdx + 1) % drills.length)}>
-                      Next Drill <SkipForward className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button variant="outline" asChild className="ml-auto">
-                      <Link href={`/games/${currentDrill.game_id}?ply=${currentDrill.ply}`}>
-                        Full Game <ExternalLink className="w-3 h-3" />
-                      </Link>
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          )}
-        </div>
+        <PuzzleBoardTrainer
+          puzzles={drills}
+          motifCounts={data.motifCounts ?? []}
+          initialMotif={trainerMotif}
+          filteredOutHopelessCount={data.filteredOutHopelessCount ?? 0}
+        />
       )}
     </div>
   );

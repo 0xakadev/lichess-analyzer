@@ -8,6 +8,70 @@ import type {
 } from "./types";
 import { PIECE_NAMES, PIECE_VALUES } from "./types";
 
+/** Already-hopeless threshold from the user's perspective (centipawns). */
+export const PUZZLE_HOPELESS_CP_THRESHOLD = -500;
+
+export type PuzzleDifficulty = "easy" | "medium" | "hard" | "master";
+
+export type TacticalMotifKey =
+  | "missed_mate"
+  | "missed_back_rank"
+  | "missed_fork"
+  | "missed_pin"
+  | "missed_skewer"
+  | "missed_discovered_attack"
+  | "trapped_piece"
+  | "missed_hanging_capture"
+  | "missed_promotion"
+  | "missed_simplification"
+  | "hanging_piece"
+  | "back_rank_vuln"
+  | "king_safety"
+  | "bad_trade_blunder"
+  | "greedy_pawn_grab"
+  | "endgame_error"
+  | "time_trouble_blunder"
+  | "missed_threat";
+
+export const MOTIF_LABELS: Record<string, string> = {
+  missed_mate: "Mate",
+  missed_back_rank: "Back Rank",
+  missed_fork: "Fork",
+  missed_pin: "Pin",
+  missed_skewer: "Skewer",
+  missed_pin_skewer: "Pin / Skewer",
+  missed_discovered_attack: "Discovered Attack",
+  trapped_piece: "Trapped Piece",
+  missed_hanging_capture: "Free Capture",
+  missed_promotion: "Promotion",
+  missed_simplification: "Simplification",
+  hanging_piece: "Hanging Piece",
+  back_rank_vuln: "Back-Rank Defense",
+  king_safety: "King Safety",
+  bad_trade_blunder: "Trade Precision",
+  greedy_pawn_grab: "Poisoned Pawn",
+  endgame_error: "Endgame",
+  time_trouble_blunder: "Time Trouble",
+  missed_threat: "Missed Threat",
+};
+
+export interface ParsedVariationLine {
+  bestUci: string | null;
+  bestSan: string | null;
+  variationUci: string[];
+  variationSan: string[];
+}
+
+export interface PuzzleMetrics {
+  expectedPointsLoss: number;
+  qualityScore: number; // 0..100
+  puzzleRating: number; // ~850..2250 estimate
+  difficulty: PuzzleDifficulty;
+  difficultyLabel: "Easy" | "Medium" | "Hard" | "Master";
+  isMultiMove: boolean;
+  timePressure: boolean;
+}
+
 export interface PatternDetectInput {
   gameId: string;
   usernameLower: string;
@@ -50,6 +114,21 @@ interface BoardCache {
   getLegalEnemyCapturesByDest: () => Map<string, Array<{ from: Square; piece: PieceSymbol }>>;
 }
 
+function normalizeCastlingUciRaw(chess: Chess, uci: string): string {
+  if (uci.length < 4) return uci;
+  const from = uci.slice(0, 2) as Square;
+  const to = uci.slice(2, 4);
+  const promo = uci.length > 4 ? uci[4] : "";
+  const p = chess.get(from);
+  if (p && p.type === "k") {
+    if (from === "e1" && to === "h1") return `e1g1${promo}`;
+    if (from === "e1" && to === "a1") return `e1c1${promo}`;
+    if (from === "e8" && to === "h8") return `e8g8${promo}`;
+    if (from === "e8" && to === "a8") return `e8c8${promo}`;
+  }
+  return uci;
+}
+
 function createBoardCache(fenBefore: string, fenAfter: string, bestUci: string | null): BoardCache {
   let beforeLoaded = false;
   let before: Chess | null = null;
@@ -79,10 +158,11 @@ function createBoardCache(fenBefore: string, fenAfter: string, bestUci: string |
       } else {
         try {
           const chess = new Chess(fenBefore);
+          const norm = normalizeCastlingUciRaw(chess, bestUci);
           const mv = chess.move({
-            from: bestUci.slice(0, 2),
-            to: bestUci.slice(2, 4),
-            promotion: bestUci.length > 4 ? bestUci[4] : undefined,
+            from: norm.slice(0, 2),
+            to: norm.slice(2, 4),
+            promotion: norm.length > 4 ? norm[4] : undefined,
           });
           afterBest = mv ? { chess, move: mv } : null;
         } catch {
@@ -193,6 +273,7 @@ function detectBackRankVulnerability(chess: Chess, kingColor: ChessColor): boole
   if (rank !== backRank) return false;
   const escapeRank = kingColor === "w" ? "2" : "7";
   const fileIdx = kingSq.charCodeAt(0) - 97;
+  const enemy = opposite(kingColor);
   let blockedCount = 0;
   let possibleSquares = 0;
   for (let df = -1; df <= 1; df++) {
@@ -202,6 +283,9 @@ function detectBackRankVulnerability(chess: Chess, kingColor: ChessColor): boole
     const sq = `${String.fromCharCode(97 + f)}${escapeRank}` as Square;
     const p = chess.get(sq);
     if (p && p.color === kingColor && p.type === "p") {
+      blockedCount++;
+    } else if (!p && chess.attackers(sq, enemy).length > 0 && blockedCount >= 1) {
+      // Escape square covered by enemy while king is otherwise boxed in
       blockedCount++;
     }
   }
@@ -243,7 +327,10 @@ function detectForkFromBestMove(cache: BoardCache, moverColor: ChessColor): stri
   return `${mv.san} forks the ${names[0]} and ${names[1]}`;
 }
 
-function detectDiscoveredAttack(cache: BoardCache, moverColor: ChessColor): string | null {
+function detectDiscoveredAttack(
+  cache: BoardCache,
+  moverColor: ChessColor
+): { text: string; isCheck: boolean } | null {
   const before = cache.getBefore();
   const ab = cache.getAfterBest();
   if (!before || !ab) return null;
@@ -269,7 +356,13 @@ function detectDiscoveredAttack(cache: BoardCache, moverColor: ChessColor): stri
       if (atkSq !== mv.to && !oldAttackers.has(atkSq)) {
         const slider = after.get(atkSq);
         if (slider && (slider.type === "b" || slider.type === "r" || slider.type === "q")) {
-          return `${mv.san} uncovers a discovered attack by the ${PIECE_NAMES[slider.type]} on ${atkSq} against the ${PIECE_NAMES[t.type]} on ${t.square}`;
+          const isCheck = t.type === "k";
+          return {
+            isCheck,
+            text: isCheck
+              ? `${mv.san} delivers a discovered check from the ${PIECE_NAMES[slider.type]} on ${atkSq}`
+              : `${mv.san} uncovers a discovered attack by the ${PIECE_NAMES[slider.type]} on ${atkSq} against the ${PIECE_NAMES[t.type]} on ${t.square}`,
+          };
         }
       }
     }
@@ -277,7 +370,10 @@ function detectDiscoveredAttack(cache: BoardCache, moverColor: ChessColor): stri
   return null;
 }
 
-function detectPinOrSkewer(cache: BoardCache, moverColor: ChessColor): string | null {
+function detectPinOrSkewer(
+  cache: BoardCache,
+  moverColor: ChessColor
+): { kind: "pin" | "skewer"; text: string } | null {
   const ab = cache.getAfterBest();
   if (!ab) return null;
   const { chess, move: mv } = ab;
@@ -311,10 +407,110 @@ function detectPinOrSkewer(cache: BoardCache, moverColor: ChessColor): string | 
       const v0 = hit[0].type === "k" ? 100 : (PIECE_VALUES[hit[0].type] ?? 0);
       const v1 = hit[1].type === "k" ? 100 : (PIECE_VALUES[hit[1].type] ?? 0);
       if (v1 > v0 && v0 >= 1 && v1 >= 5) {
-        return `${mv.san} pins the ${PIECE_NAMES[hit[0].type]} on ${hit[0].sq} to the ${PIECE_NAMES[hit[1].type]} on ${hit[1].sq}`;
+        return {
+          kind: "pin",
+          text: `${mv.san} pins the ${PIECE_NAMES[hit[0].type]} on ${hit[0].sq} to the ${PIECE_NAMES[hit[1].type]} on ${hit[1].sq}`,
+        };
       }
       if (v0 >= 5 && v1 >= 3 && v0 > v1) {
-        return `${mv.san} skewers the ${PIECE_NAMES[hit[0].type]} on ${hit[0].sq} and ${PIECE_NAMES[hit[1].type]} on ${hit[1].sq}`;
+        return {
+          kind: "skewer",
+          text: `${mv.san} skewers the ${PIECE_NAMES[hit[0].type]} on ${hit[0].sq} and ${PIECE_NAMES[hit[1].type]} on ${hit[1].sq}`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Detects if the best move traps a valuable enemy piece (minor, rook, or queen)
+ * so that it is attacked and every legal move it makes leaves it winningly capturable.
+ */
+export function detectTrappedPiece(
+  fenBefore: string,
+  bestUci: string,
+  moverColor: Color
+): string | null {
+  const cache = createBoardCache(fenBefore, fenBefore, bestUci);
+  return detectTrappedPieceFromCache(cache, toChessColor(moverColor));
+}
+
+function detectTrappedPieceFromCache(cache: BoardCache, moverColor: ChessColor): string | null {
+  const ab = cache.getAfterBest();
+  if (!ab) return null;
+  const { chess, move: mv } = ab;
+  const enemy = opposite(moverColor);
+
+  // Skip if it's already check — check forces king/block replies rather than trapping
+  if (chess.isCheck()) return null;
+
+  const legalEnemyMoves = chess.moves({ verbose: true });
+  if (legalEnemyMoves.length === 0) return null;
+
+  const movesByFrom = new Map<Square, Move[]>();
+  for (const em of legalEnemyMoves) {
+    const sq = em.from as Square;
+    let list = movesByFrom.get(sq);
+    if (!list) {
+      list = [];
+      movesByFrom.set(sq, list);
+    }
+    list.push(em);
+  }
+
+  for (const row of chess.board()) {
+    for (const p of row) {
+      if (!p || p.color !== enemy || p.type === "p" || p.type === "k") continue;
+      const myVal = PIECE_VALUES[p.type] ?? 0;
+      if (myVal < 3) continue;
+
+      const attackers = chess.attackers(p.square, moverColor);
+      if (attackers.length === 0) continue;
+
+      const minAtkVal = minPieceVal(chess, attackers);
+      const defenders = chess.attackers(p.square, enemy);
+      const genuinelyThreatened =
+        defenders.length === 0 || minAtkVal < myVal || attackers.length > defenders.length;
+      if (!genuinelyThreatened) continue;
+
+      // Require that the best move directly contributed (either attacked the piece or took away its escape square)
+      const escapes = movesByFrom.get(p.square) ?? [];
+      if (escapes.length > 4) continue;
+
+      let hasSafeEscape = false;
+      for (const esc of escapes) {
+        const capturedVal = esc.captured ? (PIECE_VALUES[esc.captured] ?? 0) : 0;
+        if (capturedVal >= myVal) {
+          hasSafeEscape = true;
+          break;
+        }
+        const sim = new Chess(chess.fen());
+        try {
+          if (!sim.move(esc)) continue;
+        } catch {
+          continue;
+        }
+        const escAttackers = sim.attackers(esc.to as Square, moverColor);
+        if (escAttackers.length === 0) {
+          hasSafeEscape = true;
+          break;
+        }
+        const escDefenders = sim.attackers(esc.to as Square, enemy);
+        const minEscAtk = minPieceVal(sim, escAttackers);
+        if (minEscAtk >= myVal && escDefenders.length >= escAttackers.length && capturedVal === 0) {
+          // Equal trade escape — piece is not strictly trapped unless attacker is cheaper
+          hasSafeEscape = true;
+          break;
+        }
+        if (escDefenders.length > 0 && capturedVal + minEscAtk >= myVal) {
+          hasSafeEscape = true;
+          break;
+        }
+      }
+
+      if (!hasSafeEscape && (attackers.includes(mv.to as Square) || escapes.length <= 2)) {
+        return `${mv.san} traps the ${PIECE_NAMES[p.type]} on ${p.square}`;
       }
     }
   }
@@ -395,6 +591,297 @@ function detectMissedHangingCapture(
   return null;
 }
 
+/**
+ * Checks whether a position is already completely hopeless from the user's side.
+ * Forced mates FOR the user are never hopeless.
+ */
+export function isAlreadyHopeless(
+  evalBeforeUserCp: number,
+  mateBeforeForUser: number | null
+): boolean {
+  if (mateBeforeForUser !== null && mateBeforeForUser > 0) return false;
+  return evalBeforeUserCp <= PUZZLE_HOPELESS_CP_THRESHOLD;
+}
+
+/**
+ * Parses and validates a principal variation line (accepting either UCI or SAN tokens)
+ * into clean parallel UCI and SAN arrays anchored at `fenBefore`.
+ */
+export function parseVariationLine(
+  fenBefore: string,
+  bestUci: string | null,
+  bestSan: string | null,
+  variation: string | null,
+  maxPlies = 8
+): ParsedVariationLine {
+  let chess: Chess;
+  try {
+    chess = new Chess(fenBefore);
+  } catch {
+    return { bestUci: null, bestSan: null, variationUci: [], variationSan: [] };
+  }
+
+  const variationUci: string[] = [];
+  const variationSan: string[] = [];
+
+  const applyToken = (c: Chess, tok: string): Move | null => {
+    const clean = tok.trim();
+    if (!clean) return null;
+    if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(clean)) {
+      const norm = normalizeCastlingUciRaw(c, clean.toLowerCase());
+      try {
+        return c.move({
+          from: norm.slice(0, 2),
+          to: norm.slice(2, 4),
+          promotion: norm.length > 4 ? norm[4] : undefined,
+        });
+      } catch {
+        return null;
+      }
+    }
+    try {
+      return c.move(clean);
+    } catch {
+      return null;
+    }
+  };
+
+  if (variation && variation.trim()) {
+    const tokens = variation.trim().split(/\s+/).filter(Boolean);
+    const replay = new Chess(fenBefore);
+    for (const tok of tokens) {
+      if (variationUci.length >= maxPlies) break;
+      // Skip move numbers if present (e.g. "21.")
+      if (/^\d+\.+$/.test(tok)) continue;
+      const mv = applyToken(replay, tok);
+      if (!mv) break;
+      variationUci.push(`${mv.from}${mv.to}${mv.promotion ?? ""}`);
+      variationSan.push(mv.san);
+    }
+  }
+
+  // Ensure the line starts with bestUci / bestSan when provided
+  if (bestUci || bestSan) {
+    const rootTest = new Chess(fenBefore);
+    const rootMove = (bestUci ? applyToken(rootTest, bestUci) : null) ?? (bestSan ? applyToken(rootTest, bestSan) : null);
+    if (rootMove) {
+      const rootUci = `${rootMove.from}${rootMove.to}${rootMove.promotion ?? ""}`;
+      if (variationUci.length === 0) {
+        variationUci.push(rootUci);
+        variationSan.push(rootMove.san);
+      } else if (variationUci[0] !== rootUci) {
+        // Variation didn't match best move — anchor safely on bestMove alone
+        return {
+          bestUci: rootUci,
+          bestSan: rootMove.san,
+          variationUci: [rootUci],
+          variationSan: [rootMove.san],
+        };
+      }
+      return {
+        bestUci: rootUci,
+        bestSan: rootMove.san,
+        variationUci,
+        variationSan,
+      };
+    }
+  }
+
+  if (variationUci.length === 0) {
+    return { bestUci: null, bestSan: null, variationUci: [], variationSan: [] };
+  }
+
+  return {
+    bestUci: variationUci[0],
+    bestSan: variationSan[0],
+    variationUci,
+    variationSan,
+  };
+}
+
+/**
+ * Computes tactical motif tags for a candidate puzzle position so the UI can
+ * filter accurately by pin, skewer, fork, discovered attack, trapped piece, mate, etc.
+ */
+export function detectMotifsForPuzzle(params: {
+  fenBefore: string;
+  bestUci: string;
+  bestSan: string;
+  userColor: Color;
+  patternType: string;
+  mateBeforeForUser: number | null;
+}): string[] {
+  const motifs = new Set<string>();
+  const { fenBefore, bestUci, bestSan, userColor, patternType, mateBeforeForUser } = params;
+  const moverColor = toChessColor(userColor);
+  const cache = createBoardCache(fenBefore, fenBefore, bestUci);
+
+  if (bestSan.includes("#") || (mateBeforeForUser !== null && mateBeforeForUser > 0 && mateBeforeForUser <= 8)) {
+    motifs.add("missed_mate");
+  }
+  if (isPromotionMove(bestUci, bestSan)) {
+    motifs.add("missed_promotion");
+  }
+
+  if (detectForkFromBestMove(cache, moverColor)) {
+    motifs.add("missed_fork");
+  }
+
+  const pinSkewer = detectPinOrSkewer(cache, moverColor);
+  if (pinSkewer) {
+    motifs.add(pinSkewer.kind === "pin" ? "missed_pin" : "missed_skewer");
+    motifs.add("missed_pin_skewer");
+  }
+
+  if (detectDiscoveredAttack(cache, moverColor)) {
+    motifs.add("missed_discovered_attack");
+  }
+
+  if (detectTrappedPieceFromCache(cache, moverColor)) {
+    motifs.add("trapped_piece");
+  }
+
+  const before = cache.getBefore();
+  if (before && detectBackRankVulnerability(before, opposite(moverColor))) {
+    if (bestSan.includes("#") || (mateBeforeForUser !== null && mateBeforeForUser > 0) || /[18]/.test(bestUci.slice(2, 4))) {
+      motifs.add("missed_back_rank");
+    }
+  }
+
+  if (detectMissedHangingCapture(cache, bestUci, moverColor)) {
+    motifs.add("missed_hanging_capture");
+  }
+
+  // Always preserve the primary stored pattern type
+  if (patternType) {
+    motifs.add(patternType);
+  }
+
+  return Array.from(motifs);
+}
+
+/**
+ * Computes Expected Points swing, Puzzle Quality Score (0–100), Difficulty tier,
+ * and estimated puzzle rating for sorting and displaying generated puzzles.
+ */
+export function computePuzzleMetrics(params: {
+  winPctLoss: number;
+  cpLoss: number;
+  evalBeforeUserCp: number;
+  mateBeforeForUser: number | null;
+  phase: Phase;
+  clockRemainingSec: number | null;
+  clockInitialSec: number | null;
+  motifs: string[];
+  variationLen: number;
+  bestSan: string;
+}): PuzzleMetrics {
+  const {
+    winPctLoss,
+    cpLoss,
+    evalBeforeUserCp,
+    mateBeforeForUser,
+    phase,
+    clockRemainingSec,
+    clockInitialSec,
+    motifs,
+    variationLen,
+    bestSan,
+  } = params;
+
+  const expectedPointsLoss = Math.round(Math.max(0, Math.min(1, winPctLoss / 100)) * 100) / 100;
+
+  const timeThreshold =
+    clockInitialSec !== null && clockInitialSec <= 60
+      ? 5
+      : clockInitialSec !== null && clockInitialSec <= 180
+        ? 10
+        : clockInitialSec !== null && clockInitialSec <= 600
+          ? 20
+          : 30;
+  const timePressure = clockRemainingSec !== null && clockRemainingSec < timeThreshold;
+
+  // 1) Expected Points Impact (0..40)
+  const impactScore = Math.min(40, Math.max(4, expectedPointsLoss * 72));
+
+  // 2) Tactical Sharpness / Motif Bonus (0..25)
+  const motifSet = new Set(motifs);
+  let motifScore = 6;
+  if (motifSet.has("missed_mate")) motifScore = 25;
+  else if (motifSet.has("missed_discovered_attack")) motifScore = 23;
+  else if (motifSet.has("missed_back_rank")) motifScore = 22;
+  else if (motifSet.has("trapped_piece")) motifScore = 20;
+  else if (motifSet.has("missed_pin") || motifSet.has("missed_skewer") || motifSet.has("missed_pin_skewer")) motifScore = 19;
+  else if (motifSet.has("missed_fork")) motifScore = 19;
+  else if (motifSet.has("missed_promotion")) motifScore = 17;
+  else if (motifSet.has("missed_hanging_capture")) motifScore = 13;
+  else if (motifSet.has("hanging_piece") || motifSet.has("back_rank_vuln")) motifScore = 11;
+  else if (motifSet.has("missed_simplification")) motifScore = 9;
+
+  // 3) Solution Depth Bonus (0..15)
+  const depthScore = variationLen >= 5 ? 15 : variationLen >= 3 ? 11 : variationLen === 2 ? 7 : 4;
+
+  // 4) Position Clarity & Phase Bonus (0..12)
+  const phaseBonus = phase === "endgame" ? 12 : phase === "middlegame" ? 10 : 5;
+  const clarityPenalty =
+    evalBeforeUserCp >= 750 && !(mateBeforeForUser !== null && mateBeforeForUser > 0)
+      ? 4
+      : evalBeforeUserCp <= -350 && !(mateBeforeForUser !== null && mateBeforeForUser > 0)
+        ? 3
+        : 0;
+
+  // 5) Time Pressure Context (0..8) — calm-time oversights are higher-signal training puzzles
+  const clockBonus = timePressure ? 2 : 8;
+
+  const qualityScore = Math.max(
+    1,
+    Math.min(100, Math.round(impactScore + motifScore + depthScore + Math.max(0, phaseBonus - clarityPenalty) + clockBonus))
+  );
+
+  // Estimated puzzle difficulty rating (~850 to 2200)
+  const isQuietMove = !bestSan.includes("x") && !bestSan.includes("+") && !bestSan.includes("#");
+  let rating = 1050;
+  if (mateBeforeForUser === 1 || bestSan.includes("#")) rating = 950;
+  else if (mateBeforeForUser !== null && mateBeforeForUser >= 2) rating = 1150 + Math.min(5, mateBeforeForUser - 1) * 140;
+  if (motifSet.has("missed_discovered_attack")) rating += 180;
+  if (motifSet.has("trapped_piece")) rating += 190;
+  if (motifSet.has("missed_pin") || motifSet.has("missed_skewer")) rating += 120;
+  if (motifSet.has("missed_fork")) rating += 80;
+  if (motifSet.has("missed_hanging_capture") && !motifSet.has("missed_fork") && !motifSet.has("missed_pin_skewer")) rating -= 120;
+  if (isQuietMove) rating += 180;
+  if (variationLen >= 5) rating += 170;
+  else if (variationLen >= 3) rating += 90;
+  if (phase === "endgame") rating += 80;
+  if (cpLoss >= 500 && bestSan.includes("x")) rating -= 80;
+  const puzzleRating = Math.max(850, Math.min(2250, Math.round(rating / 25) * 25));
+
+  let difficulty: PuzzleDifficulty = "medium";
+  let difficultyLabel: "Easy" | "Medium" | "Hard" | "Master" = "Medium";
+  if (puzzleRating < 1125) {
+    difficulty = "easy";
+    difficultyLabel = "Easy";
+  } else if (puzzleRating < 1425) {
+    difficulty = "medium";
+    difficultyLabel = "Medium";
+  } else if (puzzleRating < 1725) {
+    difficulty = "hard";
+    difficultyLabel = "Hard";
+  } else {
+    difficulty = "master";
+    difficultyLabel = "Master";
+  }
+
+  return {
+    expectedPointsLoss,
+    qualityScore,
+    puzzleRating,
+    difficulty,
+    difficultyLabel,
+    isMultiMove: variationLen >= 3,
+    timePressure,
+  };
+}
+
 export function detectPatternsForMove(input: PatternDetectInput): PatternEvent[] {
   const events: PatternEvent[] = [];
   const { cpLoss, winPctLoss, bestSan, bestUci, fenBefore, fenAfter, userColor } = input;
@@ -412,6 +899,7 @@ export function detectPatternsForMove(input: PatternDetectInput): PatternEvent[]
     input.mateAfter === null ? null : userColor === "white" ? input.mateAfter : -input.mateAfter;
   const evalBeforeUser = userColor === "white" ? input.evalBeforeCp : -input.evalBeforeCp;
   const evalAfterUser = userColor === "white" ? input.evalAfterCp : -input.evalAfterCp;
+  const hopelessPosition = isAlreadyHopeless(evalBeforeUser, mateBeforeForUser);
 
   // Lazy board cache cuts Chess parses from up to 9 down to at most 3 per move
   const cache = createBoardCache(fenBefore, fenAfter, bestUci);
@@ -459,75 +947,92 @@ export function detectPatternsForMove(input: PatternDetectInput): PatternEvent[]
           : 30;
 
   // --- MISSED PATTERNS (what you failed to play) ---
-  if (
-    mateBeforeForUser !== null &&
-    mateBeforeForUser > 0 &&
-    mateBeforeForUser <= 8 &&
-    (mateAfterForUser === null || mateAfterForUser <= 0)
-  ) {
-    pushMissed(
-      "missed_mate",
-      `You had forced mate in ${mateBeforeForUser} with ${bestSan}, but played ${input.playedSan} instead.`
-    );
-  }
-
-  if (cpLoss >= 180 && isPromotionMove(bestUci, bestSan) && !isPromotionMove(input.playedUci, input.playedSan)) {
-    pushMissed(
-      "missed_promotion",
-      `You missed a decisive pawn promotion opportunity (${bestSan}) and played ${input.playedSan}.`
-    );
-  }
-
-  if (cpLoss >= 150) {
-    const forkText = detectForkFromBestMove(cache, moverColor);
-    if (forkText) {
-      pushMissed("missed_fork", `Missed fork: ${forkText}. Playing ${input.playedSan} lost ${(cpLoss / 100).toFixed(1)} pawns.`);
-    }
-
-    const pinText = detectPinOrSkewer(cache, moverColor);
-    if (pinText) {
-      pushMissed("missed_pin_skewer", `Missed pin/skewer: ${pinText}, instead of ${input.playedSan}.`);
-    }
-
-    const discText = detectDiscoveredAttack(cache, moverColor);
-    if (discText) {
-      pushMissed("missed_discovered_attack", `Missed discovered attack: ${discText}, instead of ${input.playedSan}.`);
-    }
-
-    if (input.isBestCapture) {
-      const freeText = detectMissedHangingCapture(cache, bestUci, moverColor);
-      if (freeText) {
-        pushMissed("missed_hanging_capture", `Missed capture: ${freeText}, instead of ${input.playedSan}.`);
-      }
-    }
-  }
-
-  // Missed back-rank mate/tactic against opponent
-  const before = cache.getBefore();
-  if (before) {
-    const enemyColor = opposite(moverColor);
+  // Filter out already-hopeless positions (cpBefore <= -500) so puzzles stay instructive
+  if (!hopelessPosition) {
     if (
-      detectBackRankVulnerability(before, enemyColor) &&
-      (bestSan.includes("#") || (mateBeforeForUser !== null && mateBeforeForUser > 0) || (cpLoss >= 250 && /[18]/.test(bestUci.slice(2, 4))))
+      mateBeforeForUser !== null &&
+      mateBeforeForUser > 0 &&
+      mateBeforeForUser <= 8 &&
+      (mateAfterForUser === null || mateAfterForUser <= 0)
     ) {
       pushMissed(
-        "missed_back_rank",
-        `Opponent's king was trapped on the back rank! ${bestSan} exploited it, but you played ${input.playedSan}.`
+        "missed_mate",
+        `You had forced mate in ${mateBeforeForUser} with ${bestSan}, but played ${input.playedSan} instead.`
       );
     }
-  }
 
-  // Missed simplification when ahead in material
-  if (
-    input.materialDiffBefore >= 2 &&
-    evalBeforeUser >= 200 &&
-    input.isBestTrade &&
-    cpLoss >= 100
-  ) {
-    pushMissed(
-      "missed_simplification",
-      `Up ${input.materialDiffBefore} material points, trading down with ${bestSan} simplified into an easy win; ${input.playedSan} kept counterplay alive.`
-    );
+    if (cpLoss >= 180 && isPromotionMove(bestUci, bestSan) && !isPromotionMove(input.playedUci, input.playedSan)) {
+      pushMissed(
+        "missed_promotion",
+        `You missed a decisive pawn promotion opportunity (${bestSan}) and played ${input.playedSan}.`
+      );
+    }
+
+    if (cpLoss >= 150) {
+      const forkText = detectForkFromBestMove(cache, moverColor);
+      if (forkText) {
+        pushMissed("missed_fork", `Missed fork: ${forkText}. Playing ${input.playedSan} lost ${(cpLoss / 100).toFixed(1)} pawns.`);
+      }
+
+      const pinSkewer = detectPinOrSkewer(cache, moverColor);
+      if (pinSkewer) {
+        pushMissed(
+          "missed_pin_skewer",
+          `Missed ${pinSkewer.kind}: ${pinSkewer.text}, instead of ${input.playedSan}.`
+        );
+      }
+
+      const disc = detectDiscoveredAttack(cache, moverColor);
+      if (disc) {
+        pushMissed(
+          "missed_discovered_attack",
+          `Missed ${disc.isCheck ? "discovered check" : "discovered attack"}: ${disc.text}, instead of ${input.playedSan}.`
+        );
+      }
+
+      if (input.isBestCapture) {
+        const freeText = detectMissedHangingCapture(cache, bestUci, moverColor);
+        if (freeText) {
+          pushMissed("missed_hanging_capture", `Missed capture: ${freeText}, instead of ${input.playedSan}.`);
+        }
+      } else {
+        const trappedText = detectTrappedPieceFromCache(cache, moverColor);
+        if (trappedText && !forkText && !pinSkewer && !disc) {
+          pushMissed(
+            "missed_hanging_capture",
+            `Missed trapped piece: ${trappedText}, instead of ${input.playedSan}.`
+          );
+        }
+      }
+    }
+
+    // Missed back-rank mate/tactic against opponent
+    const before = cache.getBefore();
+    if (before) {
+      const enemyColor = opposite(moverColor);
+      if (
+        detectBackRankVulnerability(before, enemyColor) &&
+        (bestSan.includes("#") || (mateBeforeForUser !== null && mateBeforeForUser > 0) || (cpLoss >= 250 && /[18]/.test(bestUci.slice(2, 4))))
+      ) {
+        pushMissed(
+          "missed_back_rank",
+          `Opponent's king was trapped on the back rank! ${bestSan} exploited it, but you played ${input.playedSan}.`
+        );
+      }
+    }
+
+    // Missed simplification when ahead in material
+    if (
+      input.materialDiffBefore >= 2 &&
+      evalBeforeUser >= 200 &&
+      input.isBestTrade &&
+      cpLoss >= 100
+    ) {
+      pushMissed(
+        "missed_simplification",
+        `Up ${input.materialDiffBefore} material points, trading down with ${bestSan} simplified into an easy win; ${input.playedSan} kept counterplay alive.`
+      );
+    }
   }
 
   // --- REPETITIVE MISTAKES (why your move went wrong) ---
