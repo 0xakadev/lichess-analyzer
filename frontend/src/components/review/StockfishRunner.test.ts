@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { StockfishClient, type WorkerLike } from "./StockfishRunner";
+import { clearStockfishEvalCache } from "@/lib/stockfishEvalCache";
+import {
+  StockfishClient,
+  isCrossOriginIsolated,
+  type MultiPvResult,
+  type WorkerLike,
+} from "./StockfishRunner";
 
 type EvalReply = {
   score: string;
@@ -317,5 +323,236 @@ describe("StockfishClient", () => {
     expect(evals[1].secondEval).toBe(40);
 
     sf.destroy();
+  });
+
+  test("right-sizes WASM Hash to 32 MB for poolSize <= 2 and 16 MB for poolSize >= 3 without sending Threads for classic workers", async () => {
+    const startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const singleWorker = new MockStockfishWorker(() => ({
+      score: "cp 20",
+      best: "e2e4",
+      pv: "e2e4",
+      depth: 10,
+    }));
+    const sfSingle = new StockfishClient(() => singleWorker, 1);
+    await sfSingle.evaluateFen(startFen, 10);
+    expect(singleWorker.commands).toContain("setoption name Hash value 32");
+    expect(singleWorker.commands.some((c) => c.startsWith("setoption name Threads "))).toBe(false);
+    sfSingle.destroy();
+
+    const poolWorkers: MockStockfishWorker[] = [];
+    const sfPool = new StockfishClient(() => {
+      const w = new MockStockfishWorker(() => ({
+        score: "cp 15",
+        best: "e2e4",
+        pv: "e2e4",
+        depth: 10,
+        delayMs: 5,
+      }));
+      poolWorkers.push(w);
+      return w;
+    }, 4);
+    await sfPool.analyzeGame(["e4", "e5", "Nf3", "Nc6"], 10);
+    expect(poolWorkers.length).toBeGreaterThanOrEqual(2);
+    for (const w of poolWorkers) {
+      expect(w.commands).toContain("setoption name Hash value 16");
+      expect(w.commands.some((c) => c.startsWith("setoption name Threads "))).toBe(false);
+    }
+    sfPool.destroy();
+  });
+
+  test("isolates custom workerFactory cache per client instance", async () => {
+    const fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    let callsA = 0;
+    let callsB = 0;
+
+    const sfA = new StockfishClient(() => new MockStockfishWorker(() => {
+      callsA++;
+      return {
+        score: "cp -15",
+        best: "e7e5",
+        pv: "e7e5 g1f3",
+        depth: 14,
+        lines: [{ multipv: 1, score: "cp -15", pv: "e7e5 g1f3" }],
+      };
+    }));
+    const sfB = new StockfishClient(() => new MockStockfishWorker(() => {
+      callsB++;
+      return {
+        score: "cp -40",
+        best: "c7c5",
+        pv: "c7c5 g1f3",
+        depth: 14,
+        lines: [{ multipv: 1, score: "cp -40", pv: "c7c5 g1f3" }],
+      };
+    }));
+
+    const rA = await sfA.analyzePosition(fen, { depth: 14, multiPv: 1 });
+    const rB = await sfB.analyzePosition(fen, { depth: 14, multiPv: 1 });
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(1);
+    expect(rA.lines[0].bestUci).toBe("e7e5");
+    expect(rB.lines[0].bestUci).toBe("c7c5");
+    sfA.destroy();
+    sfB.destroy();
+  });
+
+  test("analyzePosition emits cached shallower result immediately as preview while searching to target depth", async () => {
+    const fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    let currentDepth = 10;
+    let goCalls = 0;
+
+    const worker = new MockStockfishWorker(() => {
+      goCalls++;
+      return {
+        score: "cp -20",
+        best: "c7c5",
+        pv: "c7c5 g1f3",
+        depth: currentDepth,
+        lines: [{ multipv: 1, score: "cp -20", pv: "c7c5 g1f3" }],
+      };
+    });
+
+    const sf = new StockfishClient(() => worker);
+    const first = await sf.analyzePosition(fen, { depth: 10, multiPv: 2 });
+    expect(goCalls).toBe(1);
+    expect(first.depth).toBe(10);
+    expect(first.done).toBe(true);
+
+    // Deeper request must emit the depth-10 preview (done: false), then search to depth 16
+    currentDepth = 16;
+    const snapshots: MultiPvResult[] = [];
+    const second = await sf.analyzePosition(fen, {
+      depth: 16,
+      multiPv: 2,
+      onUpdate: (snap) => snapshots.push(snap),
+    });
+
+    expect(goCalls).toBe(2);
+    expect(snapshots[0]?.depth).toBe(10);
+    expect(snapshots[0]?.done).toBe(false);
+    expect(second.depth).toBe(16);
+    expect(second.done).toBe(true);
+
+    // Shallower request now hits the depth-16 cached entry with 0 worker calls
+    const third = await sf.analyzePosition(fen, { depth: 12, multiPv: 2 });
+    expect(goCalls).toBe(2);
+    expect(third.depth).toBe(16);
+    expect(third.done).toBe(true);
+
+    sf.destroy();
+  });
+
+  test("memoizes pvUciToSan per multipv slot across streaming info updates with unchanged PV", async () => {
+    const fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    const listeners = new Set<(e: { data: unknown }) => void>();
+    const emit = (line: string) => {
+      for (const fn of [...listeners]) fn({ data: line });
+    };
+
+    const streamingWorker: WorkerLike = {
+      addEventListener: (_t, fn) => listeners.add(fn),
+      removeEventListener: (_t, fn) => listeners.delete(fn),
+      terminate: () => listeners.clear(),
+      postMessage: (msg) => {
+        if (msg === "uci") queueMicrotask(() => emit("uciok"));
+        if (msg === "isready") queueMicrotask(() => emit("readyok"));
+        if (msg.startsWith("go depth ")) {
+          emit("info depth 8 multipv 1 score cp -18 nodes 1000 nps 100000 pv c7c5 g1f3");
+          setTimeout(() => {
+            emit("info depth 10 multipv 1 score cp -22 nodes 5000 nps 200000 pv c7c5 g1f3");
+            setTimeout(() => {
+              emit("info depth 12 multipv 1 score cp -24 nodes 9000 nps 300000 pv c7c5 g1f3 d7d6");
+              emit("bestmove c7c5");
+            }, 85);
+          }, 85);
+        }
+      },
+    };
+
+    const sf = new StockfishClient(() => streamingWorker);
+    const updates: MultiPvResult[] = [];
+    await sf.analyzePosition(fen, {
+      depth: 12,
+      multiPv: 1,
+      onUpdate: (s) => updates.push(s),
+    });
+
+    expect(updates.length).toBeGreaterThanOrEqual(3);
+    // Unchanged PV between depth 8 and depth 10 must reuse the exact memoized pvSan array
+    expect(updates[0].lines[0].pvSan).toEqual(["c5", "Nf3"]);
+    expect(updates[1].lines[0].pvSan).toBe(updates[0].lines[0].pvSan);
+    // Changed PV at depth 12 must recompute SAN
+    const finalUpdate = updates[updates.length - 1];
+    expect(finalUpdate.lines[0].pvSan).toEqual(["c5", "Nf3", "d6"]);
+    expect(finalUpdate.lines[0].pvSan).not.toBe(updates[0].lines[0].pvSan);
+
+    sf.destroy();
+  });
+
+  test("analyzeGame reuses persistent stockfishEvalCache across client instances", async () => {
+    await clearStockfishEvalCache();
+    let goCalls = 0;
+
+    const factory = () =>
+      new MockStockfishWorker(() => {
+        goCalls++;
+        return {
+          score: "cp 25",
+          best: "e2e4",
+          pv: "e2e4 e7e5",
+          depth: 12,
+          lines: [
+            { multipv: 1, score: "cp 25", pv: "e2e4 e7e5" },
+            { multipv: 2, score: "cp -10", pv: "d2d4 d7d5" },
+          ],
+        };
+      });
+
+    const sf1 = new StockfishClient(factory, 1, {
+      usePersistentCache: true,
+      engineId: "sf-test-persist",
+    });
+    const evals1 = await sf1.analyzeGame(["e4", "e5"], 12);
+    expect(evals1).toHaveLength(2);
+    expect(goCalls).toBe(3); // START_FEN + after e4 + after e5
+    sf1.destroy();
+
+    // Second client must hit persistent cache with zero new worker searches
+    const sf2 = new StockfishClient(factory, 2, {
+      usePersistentCache: true,
+      engineId: "sf-test-persist",
+    });
+    const progress: Array<[number, number]> = [];
+    const evals2 = await sf2.analyzeGame(["e4", "e5"], 12, (cur, tot) => {
+      progress.push([cur, tot]);
+    });
+    expect(evals2).toHaveLength(2);
+    expect(goCalls).toBe(3);
+    expect(evals2[0].best).toBe("e2e4");
+    expect(evals2[0].secondEval).toBe(-10);
+    expect(progress).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+    sf2.destroy();
+
+    await clearStockfishEvalCache();
+  });
+
+  test("isCrossOriginIsolated reflects globalThis.crossOriginIsolated", () => {
+    const g = globalThis as { crossOriginIsolated?: boolean };
+    const prev = g.crossOriginIsolated;
+    try {
+      g.crossOriginIsolated = false;
+      expect(isCrossOriginIsolated()).toBe(false);
+      g.crossOriginIsolated = true;
+      expect(isCrossOriginIsolated()).toBe(true);
+    } finally {
+      if (prev === undefined) {
+        delete g.crossOriginIsolated;
+      } else {
+        g.crossOriginIsolated = prev;
+      }
+    }
   });
 });
