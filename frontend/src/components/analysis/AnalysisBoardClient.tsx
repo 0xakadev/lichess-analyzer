@@ -952,7 +952,7 @@ export function AnalysisBoardClient({
         {/* Right: Engine Lines + Branching Moves / My Book / FEN-PGN */}
         <div className="flex flex-col gap-2 lg:h-[min(745px,calc(100vh-64px))]">
           {/* Compact Engine Status & Controls */}
-          <div className="panel px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <span className="font-heading text-xs font-semibold tracking-tight text-foreground">
                 Engine &amp; Board

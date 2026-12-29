@@ -184,9 +184,9 @@ export function OverviewClient({
       <PageHeader title="Overview" subtitle="Ratings, accuracy, and top fixes." />
 
       {/* Profile Header — Cited Concentric Bento Strip */}
-      <div className="cited-bento px-4 sm:px-5 py-3.5 mb-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-[18px] bg-panel ring-1 ring-border dark:bg-[#282828] dark:ring-white/[0.09] px-4 sm:px-5 py-3.5 mb-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
-          <div className="cited-inner-card w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0 p-1.5">
+          <div className="rounded-[14px] bg-card ring-1 ring-border dark:bg-[#313131] dark:ring-white/[0.08] w-11 h-11 flex items-center justify-center shrink-0 p-1.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/pieces/staunty/bK.svg"
@@ -305,8 +305,8 @@ export function OverviewClient({
                   href={`/reports?speed=${sp}`}
                   className="block rounded-[18px] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40"
                 >
-                  <div className="cited-bento ui-card-interactive h-full p-3.5 flex flex-col justify-between gap-3">
-                    <div className="cited-inner-card px-3 py-2.5 space-y-2">
+                  <div className="rounded-[18px] bg-panel ring-1 ring-border dark:bg-[#282828] dark:ring-white/[0.09] ui-card-interactive h-full p-3.5 flex flex-col justify-between gap-3">
+                    <div className="rounded-xl bg-card ring-1 ring-border dark:bg-[#313131] dark:ring-white/[0.08] px-3 py-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
                           <TimeControlIcon speed={sp} size={19} />
@@ -377,7 +377,7 @@ export function OverviewClient({
                       href={ins.href}
                       className="block rounded-[18px] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-ring/40"
                     >
-                      <div className="cited-bento ui-card-interactive h-full p-4 flex flex-col justify-between gap-3">
+                      <div className="rounded-[18px] bg-panel ring-1 ring-border dark:bg-[#282828] dark:ring-white/[0.09] ui-card-interactive h-full p-4 flex flex-col justify-between gap-3">
                         <div>
                           <div
                             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold mb-2.5 tabular-nums ${pillTone}`}
@@ -413,7 +413,7 @@ export function OverviewClient({
               <RatingChart data={data.ratingHistory} height={210} />
             </ExpandablePanel>
 
-            <div className="cited-bento-dark p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div className="rounded-[18px] bg-[#212121] text-[#f2f2f2] shadow-[0_1px_2px_rgb(0_0_0/0.10)] dark:bg-[#282828] dark:shadow-none dark:ring-1 dark:ring-white/[0.09] p-4 sm:p-5 flex flex-col justify-between gap-4">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#a3a3a3]">

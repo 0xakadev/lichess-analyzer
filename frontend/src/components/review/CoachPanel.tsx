@@ -39,7 +39,7 @@ export function CoachPanel({
   if (stockfishProgress) {
     const pct = Math.round((stockfishProgress.current / Math.max(1, stockfishProgress.total)) * 100);
     return (
-      <div className="panel p-3 border-brand/35 space-y-2">
+      <div className="rounded-2xl border border-brand/35 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-3 space-y-2">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="flex items-center gap-1.5 font-semibold text-brand">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -70,7 +70,7 @@ export function CoachPanel({
 
   if (!hasAnalysis) {
     return (
-      <div className="panel p-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h3 className="font-heading text-sm font-semibold flex items-center gap-1.5">
             <Cpu className="w-4 h-4 text-brand" />
@@ -90,7 +90,7 @@ export function CoachPanel({
 
   if (!move) {
     return (
-      <div className="panel p-3 text-xs text-muted-foreground">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-3 text-xs text-muted-foreground">
         Starting position. Use ← / → or click a move to review.
       </div>
     );
@@ -105,7 +105,7 @@ export function CoachPanel({
 
   return (
     <div
-      className="panel p-3 transition-colors"
+      className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-3 transition-colors"
       style={cfg ? { borderLeftWidth: 3, borderLeftColor: cfg.color } : undefined}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "chessground/assets/chessground.base.css";
-@import "../styles/chesscom-board.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -172,144 +171,554 @@
     font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
     letter-spacing: -0.035em;
   }
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--muted-foreground);
+  }
 }
 
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-foreground);
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
+/* --- Tailwind v4 @utility definitions (kept for compatibility across pages) --- */
+@utility no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
-.cg-wrap {
-  width: 100%;
-  height: 100%;
-  position: relative;
-}
-
-.panel {
+@utility panel {
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: 16px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  @variant dark {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  }
 }
 
-.dark .panel {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
-}
-
-.panel-elevated {
+@utility panel-elevated {
   background-color: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
 }
 
-/* --- Yellow Primary Buttons & Concentric Bento Surfaces --- */
-.cited-cta-pill,
-.cited-blue-pill {
+@utility cited-cta-pill {
   background-color: var(--primary);
   color: var(--primary-foreground);
   border: 1px solid oklch(0.70 0.16 82 / 45%);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  @variant dark {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background-color: oklch(0.81 0.195 90);
+      border-color: oklch(0.68 0.16 82 / 60%);
+    }
+    @variant dark {
+      &:hover {
+        background-color: oklch(0.84 0.185 88);
+        border-color: oklch(0.76 0.17 85 / 60%);
+      }
+    }
+  }
 }
 
-.dark .cited-cta-pill,
-.dark .cited-blue-pill {
+@utility cited-blue-pill {
   background-color: var(--primary);
   color: var(--primary-foreground);
   border: 1px solid oklch(0.70 0.16 82 / 45%);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  @variant dark {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background-color: oklch(0.81 0.195 90);
+      border-color: oklch(0.68 0.16 82 / 60%);
+    }
+    @variant dark {
+      &:hover {
+        background-color: oklch(0.84 0.185 88);
+        border-color: oklch(0.76 0.17 85 / 60%);
+      }
+    }
+  }
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .cited-cta-pill:hover,
-  .cited-blue-pill:hover {
-    background-color: oklch(0.81 0.195 90);
-    border-color: oklch(0.68 0.16 82 / 60%);
-  }
-  .dark .cited-cta-pill:hover,
-  .dark .cited-blue-pill:hover {
-    background-color: oklch(0.84 0.185 88);
-    border-color: oklch(0.76 0.17 85 / 60%);
-  }
-}
-
-.cited-bento {
+@utility cited-bento {
   background-color: var(--panel);
   border-radius: 18px;
   box-shadow: 0 0 0 1px var(--border);
+  @variant dark {
+    background-color: #282828;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
+  }
 }
 
-.dark .cited-bento {
-  background-color: #282828;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
-}
-
-.cited-bento-dark {
+@utility cited-bento-dark {
   background-color: #212121;
   color: #f2f2f2;
   border-radius: 18px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.10);
+  @variant dark {
+    background-color: #282828;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
+  }
 }
 
-.dark .cited-bento-dark {
-  background-color: #282828;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
-}
-
-.cited-inner-card {
+@utility cited-inner-card {
   background-color: var(--card);
   border-radius: 12px;
   box-shadow: 0 0 0 1px var(--border);
+  @variant dark {
+    background-color: #313131;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
+  }
 }
 
-.dark .cited-inner-card {
-  background-color: #313131;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
+@utility ui-drawer-backdrop {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 240ms var(--ease-out),
+    visibility 240ms;
+  &[data-open="true"] {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@utility ui-drawer-panel {
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform 360ms var(--ease-drawer),
+    visibility 360ms;
+  &[data-open="true"] {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transform: none !important;
+    opacity: 0;
+    transition:
+      opacity 180ms var(--ease-out),
+      visibility 180ms;
+    &[data-open="true"] {
+      transform: none !important;
+      opacity: 1;
+    }
+  }
 }
 
-/* Ensure Recharts hover tooltips never fall back to legacy inline #000 black text */
-.recharts-default-tooltip {
-  background-color: var(--popover) !important;
-  border-color: var(--border) !important;
-  color: var(--popover-foreground) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+@utility ui-modal-backdrop {
+  opacity: 1;
+  transition: opacity 220ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
 }
 
-.dark .recharts-default-tooltip {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+@utility ui-modal-panel {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 240ms var(--ease-out),
+    transform 240ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transform: none !important;
+    transition: opacity 180ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }
 
-.recharts-tooltip-label,
-.recharts-tooltip-item,
-.recharts-tooltip-item-name,
-.recharts-tooltip-item-separator,
-.recharts-tooltip-item-value,
-.recharts-tooltip-item-unit {
-  color: var(--popover-foreground) !important;
+@utility ui-banner-enter {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 220ms var(--ease-out),
+    transform 220ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transform: none !important;
+    transition: opacity 180ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }
 
-/* --- Chessboard Move, Check & Checkmate Animations --- */
+@utility ui-card-interactive {
+  transition:
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 160ms var(--ease-out);
+  &:active {
+    transform: scale(0.99);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: rgb(0 0 0 / 0.18);
+      box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14), 0 1px 2px rgb(0 0 0 / 0.05);
+      background-color: color-mix(in oklch, var(--card) 92%, var(--accent));
+    }
+    @variant dark {
+      &:hover {
+        border-color: rgb(255 255 255 / 0.18);
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16), 0 1px 3px rgb(0 0 0 / 0.18);
+        background-color: #2f2f2f;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:active {
+      transform: none;
+    }
+  }
+}
+
+@layer components {
+  /* --- Chessground Layout & Full-Bleed Invariant --- */
+  .cg-wrap {
+    width: 100%;
+    height: 100%;
+    position: relative;
+  }
+
+  /* Ensure Chessground fills 100% of its card edge-to-edge without 1-7px Math.floor(/8)*8 gaps */
+  .cg-wrap cg-container {
+    width: 100% !important;
+    height: 100% !important;
+    inset: 0 !important;
+  }
+
+  /* Chess.com-style Neo pieces (open-source staunty SVGs hosted locally) */
+  .cg-wrap piece.pawn.white {
+    background-image: url("/pieces/staunty/wP.svg");
+  }
+  .cg-wrap piece.bishop.white {
+    background-image: url("/pieces/staunty/wB.svg");
+  }
+  .cg-wrap piece.knight.white {
+    background-image: url("/pieces/staunty/wN.svg");
+  }
+  .cg-wrap piece.rook.white {
+    background-image: url("/pieces/staunty/wR.svg");
+  }
+  .cg-wrap piece.queen.white {
+    background-image: url("/pieces/staunty/wQ.svg");
+  }
+  .cg-wrap piece.king.white {
+    background-image: url("/pieces/staunty/wK.svg");
+  }
+  .cg-wrap piece.pawn.black {
+    background-image: url("/pieces/staunty/bP.svg");
+  }
+  .cg-wrap piece.bishop.black {
+    background-image: url("/pieces/staunty/bB.svg");
+  }
+  .cg-wrap piece.knight.black {
+    background-image: url("/pieces/staunty/bN.svg");
+  }
+  .cg-wrap piece.rook.black {
+    background-image: url("/pieces/staunty/bR.svg");
+  }
+  .cg-wrap piece.queen.black {
+    background-image: url("/pieces/staunty/bQ.svg");
+  }
+  .cg-wrap piece.king.black {
+    background-image: url("/pieces/staunty/bK.svg");
+  }
+
+  .cg-wrap piece {
+    background-size: 94%;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.28));
+  }
+
+  .cg-wrap piece.dragging {
+    filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.45));
+    z-index: 20;
+  }
+
+  /* Move destination indicators (Chess.com clean dots & capture rings) */
+  .cg-wrap square.move-dest {
+    background: radial-gradient(rgba(0, 0, 0, 0.17) 19%, rgba(0, 0, 0, 0) 20%);
+    pointer-events: auto;
+  }
+  .cg-wrap square.move-dest:hover {
+    background: radial-gradient(rgba(0, 0, 0, 0.24) 22%, rgba(0, 0, 0, 0) 23%);
+  }
+  .cg-wrap square.oc.move-dest {
+    background: radial-gradient(transparent 0%, transparent 78%, rgba(0, 0, 0, 0.17) 79%);
+  }
+  .cg-wrap square.oc.move-dest:hover {
+    background: radial-gradient(transparent 0%, transparent 74%, rgba(0, 0, 0, 0.24) 75%);
+  }
+
+  /* Check highlight */
+  .cg-wrap square.check {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(239, 68, 68, 0.92) 0%,
+      rgba(220, 38, 38, 0.65) 38%,
+      rgba(185, 28, 28, 0) 76%
+    );
+  }
+
+  /* Coordinates */
+  .cg-wrap coords {
+    font-size: 10px;
+    font-weight: 700;
+    text-shadow: none;
+    font-family: var(--font-sans);
+    opacity: 0.9;
+    line-height: 1;
+  }
+  .cg-wrap coords.ranks {
+    left: 3px;
+    top: 0;
+    width: 12px;
+    height: 100%;
+    align-items: flex-start;
+  }
+  .cg-wrap coords.ranks coord {
+    transform: none;
+    padding-top: 3px;
+  }
+  .cg-wrap coords.files {
+    left: 0;
+    right: 0;
+    bottom: 2px;
+    width: 100%;
+    height: 12px;
+    text-align: right;
+    text-transform: lowercase;
+  }
+  .cg-wrap coords.files coord {
+    padding-right: 3px;
+  }
+
+  /* --- Board Theme 1: Classic Chess.com Green --- */
+  .board-chesscom cg-board {
+    background-color: #ebecd0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23ebecd0'/%3E%3Cpath d='M1 0h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 1h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 2h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 3h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 4h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 5h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 6h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 7h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6z' fill='%23739552'/%3E%3C/svg%3E");
+    background-size: 100% 100%;
+  }
+  .board-chesscom square.last-move {
+    background-color: rgba(245, 246, 130, 0.56);
+  }
+  .board-chesscom square.selected {
+    background-color: rgba(245, 246, 130, 0.72);
+  }
+  .board-chesscom coords {
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .board-chesscom coords.ranks coord:nth-child(odd),
+  .board-chesscom coords.files coord:nth-child(even) {
+    color: #ebecd0;
+  }
+  .board-chesscom coords.ranks coord:nth-child(even),
+  .board-chesscom coords.files coord:nth-child(odd) {
+    color: #739552;
+  }
+
+  /* --- Board Theme 2: Next.js Dark Slate --- */
+  .board-slate cg-board {
+    background-color: #cbd5e1;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23d4d8de'/%3E%3Cpath d='M1 0h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 1h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 2h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 3h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 4h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 5h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 6h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 7h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6z' fill='%234b5563'/%3E%3C/svg%3E");
+    background-size: 100% 100%;
+  }
+  .board-slate square.last-move {
+    background-color: rgba(245, 158, 11, 0.38);
+  }
+  .board-slate square.selected {
+    background-color: rgba(245, 158, 11, 0.56);
+  }
+  .board-slate coords.ranks coord:nth-child(odd),
+  .board-slate coords.files coord:nth-child(even) {
+    color: #e5e7eb;
+  }
+  .board-slate coords.ranks coord:nth-child(even),
+  .board-slate coords.files coord:nth-child(odd) {
+    color: #4b5563;
+  }
+
+  /* --- Board Theme 3: Tournament Walnut --- */
+  .board-walnut cg-board {
+    background-color: #f0d9b5;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23f0d9b5'/%3E%3Cpath d='M1 0h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 1h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 2h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 3h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 4h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 5h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 6h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 7h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6z' fill='%23b58863'/%3E%3C/svg%3E");
+    background-size: 100% 100%;
+  }
+  .board-walnut square.last-move {
+    background-color: rgba(245, 224, 96, 0.48);
+  }
+  .board-walnut square.selected {
+    background-color: rgba(245, 224, 96, 0.68);
+  }
+  .board-walnut coords.ranks coord:nth-child(odd),
+  .board-walnut coords.files coord:nth-child(even) {
+    color: #f0d9b5;
+  }
+  .board-walnut coords.ranks coord:nth-child(even),
+  .board-walnut coords.files coord:nth-child(odd) {
+    color: #8c6239;
+  }
+
+  /* --- Board Theme 4: Ocean Blue (Lichess) --- */
+  .board-ocean cg-board {
+    background-color: #dee3e6;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23dee3e6'/%3E%3Cpath d='M1 0h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 1h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 2h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 3h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 4h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 5h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 6h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 7h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6z' fill='%238ca2ad'/%3E%3C/svg%3E");
+    background-size: 100% 100%;
+  }
+  .board-ocean square.last-move {
+    background-color: rgba(155, 199, 0, 0.42);
+  }
+  .board-ocean square.selected {
+    background-color: rgba(20, 85, 130, 0.45);
+  }
+  .board-ocean coords.ranks coord:nth-child(odd),
+  .board-ocean coords.files coord:nth-child(even) {
+    color: #dee3e6;
+  }
+  .board-ocean coords.ranks coord:nth-child(even),
+  .board-ocean coords.files coord:nth-child(odd) {
+    color: #6f8691;
+  }
+
+  /* --- Board Theme 5: Midnight Obsidian --- */
+  .board-midnight cg-board {
+    background-color: #d4d4d4;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23d4d4d4'/%3E%3Cpath d='M1 0h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 1h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 2h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 3h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 4h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 5h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 6h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 7h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6z' fill='%23525252'/%3E%3C/svg%3E");
+    background-size: 100% 100%;
+  }
+  .board-midnight square.last-move {
+    background-color: rgba(59, 130, 246, 0.36);
+  }
+  .board-midnight square.selected {
+    background-color: rgba(59, 130, 246, 0.56);
+  }
+  .board-midnight coords.ranks coord:nth-child(odd),
+  .board-midnight coords.files coord:nth-child(even) {
+    color: #e5e5e5;
+  }
+  .board-midnight coords.ranks coord:nth-child(even),
+  .board-midnight coords.files coord:nth-child(odd) {
+    color: #525252;
+  }
+
+  /* --- Piece Styles --- */
+  .pieces-staunty .cg-wrap piece {
+    background-size: 94%;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.28));
+  }
+  .pieces-flat .cg-wrap piece {
+    background-size: 90%;
+    filter: none;
+  }
+  .pieces-bold .cg-wrap piece {
+    background-size: 98%;
+    filter: drop-shadow(0 2px 2.5px rgba(0, 0, 0, 0.44));
+  }
+  .pieces-vintage .cg-wrap piece {
+    background-size: 94%;
+    filter: sepia(0.32) saturate(1.15) contrast(1.06) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.36));
+  }
+
+  /* Ensure Recharts hover tooltips never fall back to legacy inline #000 black text */
+  .recharts-default-tooltip {
+    background-color: var(--popover) !important;
+    border-color: var(--border) !important;
+    color: var(--popover-foreground) !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  }
+
+  .dark .recharts-default-tooltip {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  }
+
+  .recharts-tooltip-label,
+  .recharts-tooltip-item,
+  .recharts-tooltip-item-name,
+  .recharts-tooltip-item-separator,
+  .recharts-tooltip-item-value,
+  .recharts-tooltip-item-unit {
+    color: var(--popover-foreground) !important;
+  }
+
+  /* --- Chessboard Move, Check & Checkmate Animations --- */
+  .chess-fx-board-shake {
+    animation: chess-board-impact 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  }
+  .chess-fx-mate-shockwave {
+    animation: chess-mate-shockwave 780ms var(--ease-out) forwards;
+  }
+  .chess-fx-mate-glow {
+    animation: chess-mate-glow 1.6s ease-in-out infinite;
+  }
+  .chess-fx-check-flash {
+    animation: chess-check-flash 420ms var(--ease-out) forwards;
+  }
+  .chess-fx-capture-ring {
+    animation: chess-capture-ring 360ms var(--ease-out) forwards;
+  }
+  .chess-fx-brilliant-ring {
+    animation: chess-brilliant-ring 650ms var(--ease-out) forwards;
+  }
+  .chess-fx-badge-pop {
+    animation: chess-badge-pop 180ms var(--ease-out) both;
+  }
+  .chess-fx-spark {
+    animation: chess-spark-burst 850ms var(--ease-out) forwards;
+  }
+  .chess-fx-banner {
+    animation: chess-banner-enter 1850ms var(--ease-out) forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chess-fx-board-shake,
+    .chess-fx-mate-shockwave,
+    .chess-fx-mate-glow,
+    .chess-fx-spark {
+      animation: none !important;
+    }
+    .chess-fx-check-flash,
+    .chess-fx-capture-ring,
+    .chess-fx-brilliant-ring,
+    .chess-fx-badge-pop,
+    .chess-fx-banner {
+      animation-name: chess-fade-only !important;
+      transform: none !important;
+    }
+  }
+}
+
 @keyframes chess-board-impact {
   0%,
   100% {
@@ -438,173 +847,11 @@
   }
 }
 
-.chess-fx-board-shake {
-  animation: chess-board-impact 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
-.chess-fx-mate-shockwave {
-  animation: chess-mate-shockwave 780ms var(--ease-out) forwards;
-}
-
-.chess-fx-mate-glow {
-  animation: chess-mate-glow 1.6s ease-in-out infinite;
-}
-
-.chess-fx-check-flash {
-  animation: chess-check-flash 420ms var(--ease-out) forwards;
-}
-
-.chess-fx-capture-ring {
-  animation: chess-capture-ring 360ms var(--ease-out) forwards;
-}
-
-.chess-fx-brilliant-ring {
-  animation: chess-brilliant-ring 650ms var(--ease-out) forwards;
-}
-
-.chess-fx-badge-pop {
-  animation: chess-badge-pop 180ms var(--ease-out) both;
-}
-
-.chess-fx-spark {
-  animation: chess-spark-burst 850ms var(--ease-out) forwards;
-}
-
-.chess-fx-banner {
-  animation: chess-banner-enter 1850ms var(--ease-out) forwards;
-}
-
-/* --- Reusable Emil-grade Drawer, Modal, Banner & Interactive Card Utilities --- */
-.ui-drawer-backdrop {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    opacity 240ms var(--ease-out),
-    visibility 240ms;
-}
-
-.ui-drawer-backdrop[data-open="true"] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-}
-
-.ui-drawer-panel {
-  transform: translateX(100%);
-  visibility: hidden;
-  transition:
-    transform 360ms var(--ease-drawer),
-    visibility 360ms;
-}
-
-.ui-drawer-panel[data-open="true"] {
-  transform: translateX(0);
-  visibility: visible;
-}
-
-.ui-modal-backdrop {
-  opacity: 1;
-  transition: opacity 220ms var(--ease-out);
-  @starting-style {
-    opacity: 0;
-  }
-}
-
-.ui-modal-panel {
-  opacity: 1;
-  transform: scale(1);
-  transition:
-    opacity 240ms var(--ease-out),
-    transform 240ms var(--ease-out);
-  @starting-style {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-}
-
-.ui-banner-enter {
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity 220ms var(--ease-out),
-    transform 220ms var(--ease-out);
-  @starting-style {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
-
-.ui-card-interactive {
-  transition:
-    box-shadow 180ms ease,
-    border-color 180ms ease,
-    background-color 180ms ease,
-    transform 160ms var(--ease-out);
-}
-
-.ui-card-interactive:active {
-  transform: scale(0.99);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .ui-card-interactive:hover {
-    border-color: rgb(0 0 0 / 0.18);
-    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14), 0 1px 2px rgb(0 0 0 / 0.05);
-    background-color: color-mix(in oklch, var(--card) 92%, var(--accent));
-  }
-  .dark .ui-card-interactive:hover {
-    border-color: rgb(255 255 255 / 0.18);
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16), 0 1px 3px rgb(0 0 0 / 0.18);
-    background-color: #2f2f2f;
-  }
-}
-
 @keyframes chess-fade-only {
   from {
     opacity: 0;
   }
   to {
     opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chess-fx-board-shake,
-  .chess-fx-mate-shockwave,
-  .chess-fx-mate-glow,
-  .chess-fx-spark {
-    animation: none !important;
-  }
-  .chess-fx-check-flash,
-  .chess-fx-capture-ring,
-  .chess-fx-brilliant-ring,
-  .chess-fx-badge-pop,
-  .chess-fx-banner {
-    animation-name: chess-fade-only !important;
-    transform: none !important;
-  }
-  .ui-drawer-panel,
-  .ui-drawer-panel[data-open="true"] {
-    transform: none !important;
-    opacity: 0;
-    transition:
-      opacity 180ms var(--ease-out),
-      visibility 180ms;
-  }
-  .ui-drawer-panel[data-open="true"] {
-    opacity: 1;
-  }
-  .ui-modal-panel,
-  .ui-banner-enter {
-    transform: none !important;
-    transition: opacity 180ms var(--ease-out);
-    @starting-style {
-      opacity: 0;
-      transform: none;
-    }
-  }
-  .ui-card-interactive:active {
-    transform: none;
   }
 }

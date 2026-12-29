@@ -499,11 +499,11 @@ export function GameReviewClient({
   }, [liveEvalEnabled, liveEval, activeMove]);
 
   if (loading) {
-    return <div className="panel p-8 text-center text-sm text-muted-foreground">Loading game review...</div>;
+    return <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-8 text-center text-sm text-muted-foreground">Loading game review...</div>;
   }
   if (error || !data) {
     return (
-      <div className="panel p-8 text-center">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] p-8 text-center">
         <p className="text-sm text-red-600 dark:text-red-400 mb-3">{error ?? "Game not found"}</p>
         <Button asChild variant="outline" size="sm">
           <Link href="/games">Back to Games</Link>
@@ -547,7 +547,7 @@ export function GameReviewClient({
         (meta.result === "loss" && meta.user_color !== color));
     const isMated = meta.result !== "draw" && meta.status === "mate" && !isWinner;
     return (
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1 panel">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)]">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`w-3.5 h-3.5 rounded-sm border shrink-0 ${
@@ -740,7 +740,7 @@ export function GameReviewClient({
         {/* Right: Rebranded Review Console */}
         <div className="flex flex-col gap-2 lg:h-[min(745px,calc(100vh-64px))]">
           {/* Compact Game Header */}
-          <div className="panel px-3 py-2 space-y-2 shrink-0">
+          <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] px-3 py-2 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Button asChild variant="outline" size="icon" className="size-7 shrink-0" title="Back to Games">
@@ -822,7 +822,7 @@ export function GameReviewClient({
             height={100}
           />
 
-          <div className="panel overflow-hidden flex flex-col flex-1 min-h-[210px]">
+          <div className="rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] overflow-hidden flex flex-col flex-1 min-h-[210px]">
             <div className="p-1.5 border-b border-border bg-muted/30 shrink-0">
               <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as "moves" | "report")} className="w-full">
                 <TabsList className="w-full grid grid-cols-2 h-8">
@@ -888,7 +888,7 @@ export function GameReviewClient({
               <div className="overflow-y-auto flex-1 p-3.5 space-y-4 text-xs">
                 {/* Accuracy & Est Rating */}
                 <div className="grid grid-cols-3 gap-2 text-center items-center">
-                  <div className="panel-elevated p-2.5">
+                  <div className="rounded-xl border border-border bg-panel p-2.5">
                     <div className="text-[10px] text-muted-foreground truncate">{whiteName}</div>
                     <div className="text-xl font-bold tabular-nums text-foreground">
                       {analyzed.whiteAccuracy !== null ? `${analyzed.whiteAccuracy}%` : "—"}
@@ -912,7 +912,7 @@ export function GameReviewClient({
                       Re-analyze
                     </Button>
                   </div>
-                  <div className="panel-elevated p-2.5">
+                  <div className="rounded-xl border border-border bg-panel p-2.5">
                     <div className="text-[10px] text-muted-foreground truncate">{blackName}</div>
                     <div className="text-xl font-bold tabular-nums text-foreground">
                       {analyzed.blackAccuracy !== null ? `${analyzed.blackAccuracy}%` : "—"}

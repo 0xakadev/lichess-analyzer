@@ -8,8 +8,10 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "cited-blue-pill bg-primary text-primary-foreground",
-        brand: "bg-brand cited-cta-pill font-semibold",
+        default:
+          "bg-primary text-primary-foreground border border-[oklch(0.70_0.16_82/45%)] shadow-[0_1px_2px_rgb(0_0_0/0.06)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[oklch(0.81_0.195_90)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[oklch(0.68_0.16_82/60%)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-[oklch(0.84_0.185_88)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:border-[oklch(0.76_0.17_85/60%)]",
+        brand:
+          "bg-brand text-primary-foreground font-semibold border border-[oklch(0.70_0.16_82/45%)] shadow-[0_1px_2px_rgb(0_0_0/0.06)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.14)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[oklch(0.81_0.195_90)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[oklch(0.68_0.16_82/60%)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-[oklch(0.84_0.185_88)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:border-[oklch(0.76_0.17_85/60%)]",
         destructive: "bg-destructive text-white shadow-none hover:bg-destructive/90 dark:bg-destructive/80",
         outline:
           "border border-border bg-card dark:bg-[#303030] text-foreground hover:bg-accent dark:hover:bg-[#3a3a3a] shadow-none",
