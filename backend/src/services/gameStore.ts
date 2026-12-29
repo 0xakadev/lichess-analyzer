@@ -1,8 +1,15 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gunzip as gunzipCb, gzip as gzipCb } from "node:zlib";
 import { RedisClient } from "bun";
-import type { GameAnalysisResult, LichessGameRaw } from "../analyzer/types";
+import type { GameAnalysisResult, LichessGameRaw, OpeningPositionEvent } from "../analyzer/types";
+
+const gzipAsync = promisify(gzipCb);
+const gunzipAsync = promisify(gunzipCb);
+const textDecoder = new TextDecoder();
 
 export interface UserCacheData {
   username: string;
@@ -23,6 +30,8 @@ export interface UserCacheData {
     until?: number | null;
     maxGames?: number;
   } | null;
+  /** True when openingPositions are populated in RAM; false after cold load until ensureUserOpenings() runs */
+  openingsLoaded?: boolean;
 }
 
 interface SerializedUserCache {
@@ -36,6 +45,30 @@ interface SerializedUserCache {
   hasMoreOnLichess: boolean;
   fullAnalyzed: boolean;
   analyzedRange: UserCacheData["analyzedRange"];
+  savedAt: number;
+}
+
+interface CompactOpeningEvent {
+  ply: number;
+  /** Integer index into SerializedOpeningsSidecar.fens for fen_before */
+  fb: number;
+  san: string;
+  uci: string;
+  /** Integer index into SerializedOpeningsSidecar.fens for fen_after */
+  fa: number;
+  u: number;
+  ev: number | null;
+  cpl: number | null;
+  bs: string | null;
+  bu: string | null;
+  cls: OpeningPositionEvent["classification"];
+}
+
+interface SerializedOpeningsSidecar {
+  v: 1;
+  usernameLower: string;
+  fens: string[];
+  games: Record<string, CompactOpeningEvent[]>;
   savedAt: number;
 }
 
@@ -57,6 +90,9 @@ const MAX_RAM_GAMES = Number(process.env.CACHE_MAX_RAM_GAMES || 300);
 const MAX_RAM_CLOUD_EVALS = 500;
 const MAX_DISK_USER_FILES = 60;
 const MAX_DISK_GAME_FILES = 2500;
+const GAME_WRITE_CONCURRENCY = 12;
+const PRUNE_INTERVAL_MS = 5 * 60_000;
+const USER_WRITE_DEBOUNCE_MS = 1500;
 const MAX_REDIS_VALUE_BYTES = 200 * 1024; // 200 KB hard cap per Redis key to stay well inside 30 MB plan
 const REDIS_OP_TIMEOUT_MS = 1500;
 const REDIS_OOM_COOLDOWN_MS = 10 * 60_000; // 10 min write cooldown if Redis reports OOM
@@ -67,6 +103,32 @@ const DEFAULT_DISK_DIR = join(MODULE_DIR, "..", "..", "data", "cache");
 
 function safeFileKey(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+}
+
+function makeTempPath(filePath: string): string {
+  return `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+}
+
+async function atomicWriteGzip(filePath: string, payloadJson: string): Promise<void> {
+  const gz = await gzipAsync(Buffer.from(payloadJson));
+  const tmpPath = makeTempPath(filePath);
+  try {
+    await writeFile(tmpPath, gz);
+    await rename(tmpPath, filePath);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
+async function readGunzipJson<T>(filePath: string): Promise<T | null> {
+  try {
+    const compressed = await readFile(filePath);
+    const inflated = await gunzipAsync(compressed);
+    return JSON.parse(textDecoder.decode(inflated)) as T;
+  } catch {
+    return null;
+  }
 }
 
 function resolveRedisUrl(explicit?: string | null): string | null {
@@ -117,6 +179,11 @@ export class GameStore {
   private redisOomUntil = 0;
   private readonly redisUrl: string | null;
   private readonly diskDir: string | null;
+  private lastPruneAt = 0;
+  private pruneInFlight = false;
+  private readonly pendingUserWrites = new Map<string, { timer: ReturnType<typeof setTimeout>; data: UserCacheData }>();
+  private readonly inflightUserWrites = new Set<Promise<void>>();
+  private readonly openingsInflight = new Map<string, Promise<void>>();
 
   constructor(opts: { redisUrl?: string | null; disableRedis?: boolean; diskDir?: string | null; disableDisk?: boolean } = {}) {
     if (opts.disableRedis) {
@@ -133,6 +200,7 @@ export class GameStore {
       this.diskDir = opts.diskDir ?? DEFAULT_DISK_DIR;
       try {
         mkdirSync(join(this.diskDir, "users"), { recursive: true });
+        mkdirSync(join(this.diskDir, "openings"), { recursive: true });
         mkdirSync(join(this.diskDir, "games"), { recursive: true });
       } catch {
         // Ignore if read-only fs
@@ -263,79 +331,116 @@ export class GameStore {
     return join(this.diskDir, "users", `${safeFileKey(usernameLower)}.json.gz`);
   }
 
+  private openingsDiskPath(usernameLower: string): string | null {
+    if (!this.diskDir) return null;
+    return join(this.diskDir, "openings", `${safeFileKey(usernameLower)}.json.gz`);
+  }
+
   private gameDiskPath(gameId: string): string | null {
     if (!this.diskDir) return null;
     return join(this.diskDir, "games", `${safeFileKey(gameId)}.json.gz`);
   }
 
-  private readGameFromDisk(gameId: string): StoredGameEntry | null {
+  private async readGameFromDisk(gameId: string): Promise<StoredGameEntry | null> {
     const filePath = this.gameDiskPath(gameId);
-    if (!filePath || !existsSync(filePath)) return null;
-    try {
-      const compressed = readFileSync(filePath);
-      const jsonStr = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(compressed)));
-      const parsed = JSON.parse(jsonStr) as StoredGameEntry;
-      if (!parsed?.result?.game?.id) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
+    if (!filePath) return null;
+    const parsed = await readGunzipJson<StoredGameEntry>(filePath);
+    if (!parsed?.result?.game?.id) return null;
+    return parsed;
   }
 
-  private writeGameToDisk(entry: StoredGameEntry): void {
+  private async writeGameToDisk(entry: StoredGameEntry): Promise<void> {
     const filePath = this.gameDiskPath(entry.result.game.id);
     if (!filePath || !this.diskDir) return;
     try {
-      const gz = Bun.gzipSync(Buffer.from(JSON.stringify({ result: this.stripHeavyJson(entry.result) })));
-      const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmpPath, gz);
-      renameSync(tmpPath, filePath);
+      await atomicWriteGzip(filePath, JSON.stringify({ result: this.stripHeavyJson(entry.result) }));
     } catch {
       // Non-fatal
     }
   }
 
-  private readUserFromDisk(usernameLower: string): UserCacheData | null {
-    const filePath = this.userDiskPath(usernameLower);
-    if (!filePath || !existsSync(filePath)) return null;
-    try {
-      const compressed = readFileSync(filePath);
-      const jsonStr = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(compressed)));
-      const parsed = JSON.parse(jsonStr) as SerializedUserCache;
-      if (parsed.savedAt && Date.now() - parsed.savedAt > DEFAULT_USER_TTL_SEC * 1000) {
-        try {
-          unlinkSync(filePath);
-        } catch {
-          // ignore
-        }
-        return null;
-      }
-      const gamesMap = new Map<string, GameAnalysisResult>();
-      for (const g of parsed.games ?? []) {
-        gamesMap.set(g.game.id, g);
-      }
-      return {
-        username: parsed.username,
-        usernameLower: parsed.usernameLower,
-        profile: parsed.profile ?? null,
-        perfs: parsed.perfs ?? null,
-        lastSyncedAt: parsed.lastSyncedAt ?? null,
-        games: gamesMap,
-        oldestFetchedAt: parsed.oldestFetchedAt ?? null,
-        hasMoreOnLichess: parsed.hasMoreOnLichess ?? true,
-        fullAnalyzed: parsed.fullAnalyzed ?? false,
-        analyzedRange: parsed.analyzedRange ?? null,
-      };
-    } catch {
-      return null;
+  private buildOpeningsSidecar(data: UserCacheData): SerializedOpeningsSidecar {
+    const fens: string[] = [];
+    const fenToIdx = new Map<string, number>();
+    const internFen = (fen: string): number => {
+      const existing = fenToIdx.get(fen);
+      if (existing !== undefined) return existing;
+      const idx = fens.length;
+      fens.push(fen);
+      fenToIdx.set(fen, idx);
+      return idx;
+    };
+
+    const games: Record<string, CompactOpeningEvent[]> = {};
+    for (const [gameId, res] of data.games.entries()) {
+      const ops = res.openingPositions;
+      if (!ops || ops.length === 0) continue;
+      games[gameId] = ops.map((op) => ({
+        ply: op.ply,
+        fb: internFen(op.fen_before),
+        san: op.move_san,
+        uci: op.move_uci,
+        fa: internFen(op.fen_after),
+        u: op.is_user_move,
+        ev: op.eval_after_cp,
+        cpl: op.cp_loss,
+        bs: op.best_san,
+        bu: op.best_uci,
+        cls: op.classification,
+      }));
     }
+
+    return {
+      v: 1,
+      usernameLower: data.usernameLower.toLowerCase(),
+      fens,
+      games,
+      savedAt: Date.now(),
+    };
   }
 
-  private writeUserToDisk(data: UserCacheData): void {
+  private async readUserFromDisk(usernameLower: string): Promise<UserCacheData | null> {
+    const filePath = this.userDiskPath(usernameLower);
+    if (!filePath) return null;
+    const parsed = await readGunzipJson<SerializedUserCache>(filePath);
+    if (!parsed) return null;
+    if (parsed.savedAt && Date.now() - parsed.savedAt > DEFAULT_USER_TTL_SEC * 1000) {
+      await unlink(filePath).catch(() => {});
+      const openingsPath = this.openingsDiskPath(usernameLower);
+      if (openingsPath) await unlink(openingsPath).catch(() => {});
+      return null;
+    }
+    const gamesMap = new Map<string, GameAnalysisResult>();
+    let hasInlineOpenings = false;
+    for (const g of parsed.games ?? []) {
+      const ops = Array.isArray(g.openingPositions) ? g.openingPositions : [];
+      if (ops.length > 0) hasInlineOpenings = true;
+      gamesMap.set(g.game.id, ops === g.openingPositions ? g : { ...g, openingPositions: ops });
+    }
+    return {
+      username: parsed.username,
+      usernameLower: parsed.usernameLower,
+      profile: parsed.profile ?? null,
+      perfs: parsed.perfs ?? null,
+      lastSyncedAt: parsed.lastSyncedAt ?? null,
+      games: gamesMap,
+      oldestFetchedAt: parsed.oldestFetchedAt ?? null,
+      hasMoreOnLichess: parsed.hasMoreOnLichess ?? true,
+      fullAnalyzed: parsed.fullAnalyzed ?? false,
+      analyzedRange: parsed.analyzedRange ?? null,
+      openingsLoaded: hasInlineOpenings,
+    };
+  }
+
+  private async writeUserToDisk(data: UserCacheData): Promise<void> {
     const filePath = this.userDiskPath(data.usernameLower);
     if (!filePath || !this.diskDir) return;
     try {
-      const compactGames = Array.from(data.games.values()).map((g) => this.toUserSummaryResult(g));
+      const compactGames = Array.from(data.games.values()).map((g) => {
+        const summary = this.toUserSummaryResult(g);
+        if (summary.openingPositions.length === 0) return summary;
+        return { ...summary, openingPositions: [] };
+      });
       const payload: SerializedUserCache = {
         username: data.username,
         usernameLower: data.usernameLower.toLowerCase(),
@@ -349,48 +454,166 @@ export class GameStore {
         analyzedRange: data.analyzedRange,
         savedAt: Date.now(),
       };
-      const gz = Bun.gzipSync(Buffer.from(JSON.stringify(payload)));
-      const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmpPath, gz);
-      renameSync(tmpPath, filePath);
-      this.pruneDiskCache();
+
+      const writes: Promise<void>[] = [atomicWriteGzip(filePath, JSON.stringify(payload))];
+      if (data.openingsLoaded !== false) {
+        const openingsPath = this.openingsDiskPath(data.usernameLower);
+        if (openingsPath) {
+          const sidecar = this.buildOpeningsSidecar(data);
+          writes.push(atomicWriteGzip(openingsPath, JSON.stringify(sidecar)));
+        }
+      }
+
+      await Promise.all(writes);
+      this.maybePruneDiskCache();
     } catch {
       // Non-fatal: L1 RAM cache still holds fresh state
     }
   }
 
-  private pruneDiskDir(subdir: string, maxFiles: number): void {
+  public async ensureUserOpenings(user: UserCacheData): Promise<void> {
+    if (user.openingsLoaded === true) return;
+    if (!this.diskDir || user.games.size === 0) {
+      user.openingsLoaded = true;
+      return;
+    }
+
+    const lower = user.usernameLower.toLowerCase();
+    const existing = this.openingsInflight.get(lower);
+    if (existing) {
+      await existing;
+      return;
+    }
+
+    const loadPromise = (async () => {
+      try {
+        const openingsPath = this.openingsDiskPath(lower);
+        if (!openingsPath) {
+          user.openingsLoaded = true;
+          return;
+        }
+        const sidecar = await readGunzipJson<SerializedOpeningsSidecar>(openingsPath);
+        if (sidecar && sidecar.v === 1 && Array.isArray(sidecar.fens) && sidecar.games) {
+          const { fens, games } = sidecar;
+          for (const [gameId, compactList] of Object.entries(games)) {
+            const gameEntry = user.games.get(gameId);
+            if (!gameEntry || !Array.isArray(compactList)) continue;
+            const g = gameEntry.game;
+            const hydrated: OpeningPositionEvent[] = new Array(compactList.length);
+            for (let i = 0; i < compactList.length; i++) {
+              const ev = compactList[i];
+              hydrated[i] = {
+                game_id: g.id,
+                username_lower: g.username_lower,
+                speed: g.speed,
+                user_color: g.user_color,
+                game_result: g.result,
+                created_at: g.created_at,
+                ply: ev.ply,
+                fen_before: fens[ev.fb] ?? "",
+                move_san: ev.san,
+                move_uci: ev.uci,
+                fen_after: fens[ev.fa] ?? "",
+                is_user_move: ev.u,
+                eval_after_cp: ev.ev,
+                cp_loss: ev.cpl,
+                best_san: ev.bs,
+                best_uci: ev.bu,
+                classification: ev.cls,
+              };
+            }
+            gameEntry.openingPositions = hydrated;
+          }
+        }
+        user.openingsLoaded = true;
+      } catch {
+        user.openingsLoaded = true;
+      } finally {
+        this.openingsInflight.delete(lower);
+      }
+    })();
+
+    this.openingsInflight.set(lower, loadPromise);
+    await loadPromise;
+  }
+
+  private cancelPendingUserWrite(usernameLower: string): void {
+    const pending = this.pendingUserWrites.get(usernameLower);
+    if (pending) {
+      clearTimeout(pending.timer);
+      this.pendingUserWrites.delete(usernameLower);
+    }
+  }
+
+  private scheduleUserDiskWrite(data: UserCacheData, delayMs = USER_WRITE_DEBOUNCE_MS): void {
+    const lower = data.usernameLower.toLowerCase();
+    this.cancelPendingUserWrite(lower);
+    const timer = setTimeout(() => {
+      this.pendingUserWrites.delete(lower);
+      const p = this.writeUserToDisk(data).finally(() => {
+        this.inflightUserWrites.delete(p);
+      });
+      this.inflightUserWrites.add(p);
+    }, delayMs);
+    this.pendingUserWrites.set(lower, { timer, data });
+  }
+
+  public async flushPendingWrites(): Promise<void> {
+    const entries = Array.from(this.pendingUserWrites.entries());
+    this.pendingUserWrites.clear();
+    const writes: Promise<void>[] = [];
+    for (const [, entry] of entries) {
+      clearTimeout(entry.timer);
+      writes.push(this.writeUserToDisk(entry.data));
+    }
+    await Promise.all([...writes, ...this.inflightUserWrites]);
+  }
+
+  private async pruneDiskDir(subdir: string, maxFiles: number): Promise<void> {
     if (!this.diskDir) return;
     try {
       const targetDir = join(this.diskDir, subdir);
-      const files = readdirSync(targetDir).filter((f) => f.endsWith(".json.gz"));
+      const allFiles = await readdir(targetDir);
+      const files = allFiles.filter((f) => f.endsWith(".json.gz"));
       if (files.length <= maxFiles) return;
-      const withMtime = files
-        .map((f) => {
+      const withMtime = await Promise.all(
+        files.map(async (f) => {
           const full = join(targetDir, f);
           try {
-            return { full, mtime: statSync(full).mtimeMs };
+            const st = await stat(full);
+            return { full, mtime: st.mtimeMs };
           } catch {
             return { full, mtime: 0 };
           }
         })
-        .sort((a, b) => a.mtime - b.mtime);
+      );
+      withMtime.sort((a, b) => a.mtime - b.mtime);
       const toRemove = withMtime.length - maxFiles;
-      for (let i = 0; i < toRemove; i++) {
-        try {
-          unlinkSync(withMtime[i].full);
-        } catch {
-          // ignore
-        }
-      }
+      await Promise.all(
+        withMtime.slice(0, toRemove).map((item) => unlink(item.full).catch(() => {}))
+      );
     } catch {
       // ignore
     }
   }
 
-  private pruneDiskCache(): void {
-    this.pruneDiskDir("users", MAX_DISK_USER_FILES);
-    this.pruneDiskDir("games", MAX_DISK_GAME_FILES);
+  private maybePruneDiskCache(): void {
+    if (!this.diskDir || this.pruneInFlight) return;
+    const now = Date.now();
+    if (this.lastPruneAt > 0 && now - this.lastPruneAt < PRUNE_INTERVAL_MS) return;
+    this.lastPruneAt = now;
+    this.pruneInFlight = true;
+    void this.pruneDiskCache().finally(() => {
+      this.pruneInFlight = false;
+    });
+  }
+
+  private async pruneDiskCache(): Promise<void> {
+    await Promise.all([
+      this.pruneDiskDir("users", MAX_DISK_USER_FILES),
+      this.pruneDiskDir("openings", MAX_DISK_USER_FILES),
+      this.pruneDiskDir("games", MAX_DISK_GAME_FILES),
+    ]);
   }
 
   public async getUser(usernameLower: string): Promise<UserCacheData | null> {
@@ -399,7 +622,7 @@ export class GameStore {
     if (ramHit) return ramHit;
 
     // L2: Local gzipped disk cache (fast, unlimited, survives restarts)
-    const diskHit = this.readUserFromDisk(lower);
+    const diskHit = await this.readUserFromDisk(lower);
     if (diskHit) {
       this.setLru(this.userLru, lower, diskHit, DEFAULT_USER_TTL_SEC, MAX_RAM_USERS);
       return diskHit;
@@ -417,7 +640,8 @@ export class GameStore {
     this.setLru(this.userLru, lower, data, DEFAULT_USER_TTL_SEC, MAX_RAM_USERS);
 
     if (opts.persistDisk !== false) {
-      this.writeUserToDisk(data);
+      this.cancelPendingUserWrite(lower);
+      await this.writeUserToDisk(data);
     }
 
     // Store ONLY lightweight profile metadata in Redis (< 10 KB, never full game arrays!)
@@ -442,8 +666,10 @@ export class GameStore {
       fullAnalyzed?: boolean;
       analyzedRange?: UserCacheData["analyzedRange"];
       rawById?: Map<string, LichessGameRaw>;
-      /** Set false during streaming batches to avoid O(N^2) disk serialization; flush once at end */
+      /** Set false during streaming batches to avoid O(N^2) user summary rewrites; flush once at end */
       persist?: boolean;
+      /** Persists each game's full games/<id>.json.gz file (default true) independent of persist */
+      persistGames?: boolean;
     }
   ): Promise<UserCacheData> {
     const lower = username.toLowerCase();
@@ -460,8 +686,16 @@ export class GameStore {
         hasMoreOnLichess: meta?.hasMoreOnLichess ?? true,
         fullAnalyzed: meta?.fullAnalyzed ?? false,
         analyzedRange: meta?.analyzedRange ?? null,
+        openingsLoaded: true,
       };
     } else {
+      if (results.length > 0 && user.openingsLoaded === false) {
+        if (user.games.size > 0) {
+          await this.ensureUserOpenings(user);
+        } else {
+          user.openingsLoaded = true;
+        }
+      }
       if (username) user.username = username;
       if (meta?.profile !== undefined) user.profile = meta.profile;
       if (meta?.perfs !== undefined) user.perfs = meta.perfs;
@@ -470,6 +704,9 @@ export class GameStore {
       if (meta?.analyzedRange !== undefined) user.analyzedRange = meta.analyzedRange;
       user.lastSyncedAt = Date.now();
     }
+
+    const shouldPersistGames = meta?.persistGames !== false;
+    const gameEntriesToWrite: StoredGameEntry[] = [];
 
     for (const res of results) {
       const compact = this.stripHeavyJson(res);
@@ -481,8 +718,15 @@ export class GameStore {
       const rawGame = meta?.rawById?.get(compact.game.id) ?? null;
       const gameEntry: StoredGameEntry = { result: compact, raw: rawGame };
       this.setLru(this.gameLru, compact.game.id, gameEntry, DEFAULT_GAME_TTL_SEC, MAX_RAM_GAMES);
-      if (meta?.persist !== false && results.length <= 60) {
-        this.writeGameToDisk(gameEntry);
+      if (shouldPersistGames) {
+        gameEntriesToWrite.push(gameEntry);
+      }
+    }
+
+    if (gameEntriesToWrite.length > 0 && this.diskDir) {
+      for (let i = 0; i < gameEntriesToWrite.length; i += GAME_WRITE_CONCURRENCY) {
+        const chunk = gameEntriesToWrite.slice(i, i + GAME_WRITE_CONCURRENCY);
+        await Promise.all(chunk.map((entry) => this.writeGameToDisk(entry)));
       }
     }
 
@@ -495,7 +739,7 @@ export class GameStore {
     if (ramHit) return ramHit;
 
     // L2: Lazy per-game disk cache (full analyzed.moves[])
-    const diskHit = this.readGameFromDisk(gameId);
+    const diskHit = await this.readGameFromDisk(gameId);
     if (diskHit) {
       this.setLru(this.gameLru, gameId, diskHit, DEFAULT_GAME_TTL_SEC, MAX_RAM_GAMES);
       return diskHit;
@@ -520,12 +764,13 @@ export class GameStore {
     const compact = this.stripHeavyJson(result);
     const entry: StoredGameEntry = { result: compact, raw: raw ?? null };
     this.setLru(this.gameLru, compact.game.id, entry, DEFAULT_GAME_TTL_SEC, MAX_RAM_GAMES);
-    this.writeGameToDisk(entry);
+    await this.writeGameToDisk(entry);
 
     const user = this.getUserSync(compact.game.username_lower);
     if (user) {
       user.games.set(compact.game.id, this.toUserSummaryResult(compact));
-      void this.saveUser(user, { persistDisk: true });
+      await this.saveUser(user, { persistDisk: false });
+      this.scheduleUserDiskWrite(user, USER_WRITE_DEBOUNCE_MS);
     }
 
     // Store compact single-game analysis in Redis only if under 200 KB cap (without raw blob)
@@ -561,6 +806,11 @@ export class GameStore {
   }
 
   public clear(): void {
+    for (const pending of this.pendingUserWrites.values()) {
+      clearTimeout(pending.timer);
+    }
+    this.pendingUserWrites.clear();
+    this.openingsInflight.clear();
     this.userLru.clear();
     this.gameLru.clear();
     this.cloudEvalLru.clear();

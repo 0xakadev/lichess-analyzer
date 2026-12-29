@@ -19,6 +19,16 @@ import type {
 
 const START_FEN4 = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
+function fastFen4(fen: string): string {
+  let spaces = 0;
+  let idx = -1;
+  while ((idx = fen.indexOf(" ", idx + 1)) !== -1) {
+    spaces++;
+    if (spaces === 4) return fen.slice(0, idx);
+  }
+  return fen;
+}
+
 function round1(n: number | null | undefined): number | null {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return null;
   return Math.round(Number(n) * 10) / 10;
@@ -1656,12 +1666,13 @@ export async function getOpeningsReport(
 ) {
   const lower = username.toLowerCase();
   const user = await store.getUser(lower);
+  if (user) await store.ensureUserOpenings(user);
   const side: "white" | "black" = opts.side === "black" ? "black" : "white";
   const sideFilters: FilterParams = { ...filters, color: side };
   const filtered = getFilteredResults(user, sideFilters);
 
   const treeFenFull = opts.fen?.trim() || `${START_FEN4} 0 1`;
-  const treeFen4 = treeFenFull.split(" ").slice(0, 4).join(" ");
+  const treeFen4 = fastFen4(treeFenFull);
 
   let castledCount = 0;
   let castledWins = 0;
@@ -1772,7 +1783,7 @@ export async function getOpeningsReport(
     if (g.opening_accuracy !== null) vr.openAccs.push(g.opening_accuracy);
 
     for (const op of r.openingPositions) {
-      const fen4 = op.fen_before.split(" ").slice(0, 4).join(" ");
+      const fen4 = fastFen4(op.fen_before);
       if (fen4 === treeFen4) {
         const key = `${op.move_san}|${op.move_uci}`;
         let tm = treeMap.get(key);

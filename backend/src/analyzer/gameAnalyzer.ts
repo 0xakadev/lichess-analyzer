@@ -467,7 +467,8 @@ function countDevelopedMinors(chess: Chess, color: "w" | "b"): number {
 export function analyzeGame(
   raw: LichessGameRaw,
   username: string,
-  analysisSourceOverride?: "lichess" | "stockfish"
+  analysisSourceOverride?: "lichess" | "stockfish",
+  opts?: { includeSerialized?: boolean }
 ): GameAnalysisResult | null {
   if (raw.variant && raw.variant !== "standard") return null;
   if (!raw.moves || !raw.moves.trim()) return null;
@@ -1317,8 +1318,8 @@ export function analyzeGame(
     developed_minors_m10: developedMinorsM10,
     early_queen_move: earlyQueenMove,
     time_trouble_blunders: timeTroubleBlunders,
-    raw_json: JSON.stringify(raw),
-    analyzed_json: JSON.stringify(analyzedPayload),
+    raw_json: opts?.includeSerialized ? JSON.stringify(raw) : "",
+    analyzed_json: opts?.includeSerialized ? JSON.stringify(analyzedPayload) : "",
   };
 
   return {

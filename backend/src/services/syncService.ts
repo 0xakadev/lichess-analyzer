@@ -626,6 +626,7 @@ export async function startSync(
             perfs,
             rawById,
             persist: false,
+            persistGames: true,
           });
           invalidateUserCache(lower);
           for (const r of toStore) invalidateGameCache(r.game.id);
@@ -645,6 +646,7 @@ export async function startSync(
         profile,
         perfs,
         persist: needsDiskSave,
+        persistGames: false,
         fullAnalyzed: !controller.signal.aborted && isFull ? true : (existingUser?.fullAnalyzed ?? false),
         hasMoreOnLichess: isFull ? streamCount >= effectiveMax : (existingUser?.hasMoreOnLichess ?? streamCount >= INITIAL_GAMES_LIMIT),
         analyzedRange: isFull

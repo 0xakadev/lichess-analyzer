@@ -87,6 +87,7 @@ export class ResponseCache {
 
 const GZIP_THRESHOLD_BYTES = 1024;
 const GZIP_Q0_RE = /\bgzip\s*;\s*q=0(?:\.0+)?\b/i;
+const textDecoder = new TextDecoder();
 
 function acceptsGzip(acceptEncoding: string | undefined): boolean {
   if (!acceptEncoding) return false;
@@ -159,8 +160,11 @@ export class JsonResponseCache {
         const rawBytes = Buffer.from(json);
         const etag = `W/"${Bun.hash(json).toString(36)}-${rawBytes.byteLength.toString(36)}"`;
         const gzip = rawBytes.byteLength >= GZIP_THRESHOLD_BYTES ? new Uint8Array(Bun.gzipSync(rawBytes)) : null;
+        const rawJson: string | null = gzip ? null : json;
         const entry: SerializedCacheEntry = {
-          json,
+          get json(): string {
+            return rawJson !== null ? rawJson : textDecoder.decode(Bun.gunzipSync(gzip!));
+          },
           gzip,
           etag,
           expiresAt: Date.now() + ttlMs,
