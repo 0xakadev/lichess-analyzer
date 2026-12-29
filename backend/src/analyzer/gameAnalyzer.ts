@@ -34,7 +34,7 @@ import type {
 } from "./types";
 import { PIECE_NAMES, PIECE_VALUES } from "./types";
 
-export const ANALYSIS_ENGINE_VERSION = 5;
+export const ANALYSIS_ENGINE_VERSION = 6;
 
 function emptyBadges(): BadgeCounts {
   return {
@@ -506,12 +506,17 @@ export function analyzeGame(
   const tradeMoves: SimpleMoveForTrade[] = [];
   const openingPositions: OpeningPositionEvent[] = [];
 
+  const whiteRating = typeof raw.players.white.rating === "number" ? raw.players.white.rating : null;
+  const blackRating = typeof raw.players.black.rating === "number" ? raw.players.black.rating : null;
+  const avgGameRating =
+    whiteRating !== null && blackRating !== null
+      ? (whiteRating + blackRating) / 2
+      : whiteRating ?? blackRating;
+
   const whiteBadges = emptyBadges();
   const blackBadges = emptyBadges();
   const whiteMoveAccs: number[] = [];
   const blackMoveAccs: number[] = [];
-  const whiteWinPctPairs: Array<{ before: number; after: number }> = [];
-  const blackWinPctPairs: Array<{ before: number; after: number }> = [];
   const whitePhaseAccs: Record<Phase, number[]> = { opening: [], middlegame: [], endgame: [] };
   const blackPhaseAccs: Record<Phase, number[]> = { opening: [], middlegame: [], endgame: [] };
   const whiteCpLosses: number[] = [];
@@ -652,6 +657,7 @@ export function analyzeGame(
     let winPctLoss: number | null = null;
     let cpLoss: number | null = null;
     let accuracy: number | null = null;
+    let rawAccuracy: number | null = null;
     let classification: MoveClassification | null = null;
     const lichessJudgment = analysisArr[i]?.judgment?.name ?? null;
 
@@ -662,16 +668,21 @@ export function analyzeGame(
       const mateBeforeMover = mateBefore === null ? null : moveColor === "white" ? mateBefore : -mateBefore;
       const mateAfterMover = mateAfter === null ? null : moveColor === "white" ? mateAfter : -mateAfter;
 
+      let rawWinPctBefore: number;
+      let rawWinPctAfter: number;
       // Neutralize Stockfish 10's hardcoded side-to-move tempo bonus (~20 cp) when scoring win% deltas
       if (analysisSource === "stockfish" && mateBeforeMover === null && mateAfterMover === null) {
         const adjBefore = cpBeforeMover - stockfishTempoCp(cpBeforeMover);
         const adjAfter = cpAfterMover + stockfishTempoCp(cpAfterMover);
-        winPctBefore = Math.round(winPctFromCpWhite(adjBefore) * 10) / 10;
-        winPctAfter = Math.round(winPctFromCpWhite(adjAfter) * 10) / 10;
+        rawWinPctBefore = winPctFromCpWhite(adjBefore, avgGameRating);
+        rawWinPctAfter = winPctFromCpWhite(adjAfter, avgGameRating);
       } else {
-        winPctBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor) * 10) / 10;
-        winPctAfter = Math.round(winPctForColor(evalAfterEntry, moveColor) * 10) / 10;
+        rawWinPctBefore = winPctForColor(evalBeforeEntry, moveColor, avgGameRating);
+        rawWinPctAfter = winPctForColor(evalAfterEntry, moveColor, avgGameRating);
       }
+      winPctBefore = Math.round(rawWinPctBefore * 10) / 10;
+      winPctAfter = Math.round(rawWinPctAfter * 10) / 10;
+      let rawWinPctLoss = Math.max(0, rawWinPctBefore - rawWinPctAfter);
       winPctLoss = Math.max(0, Math.round((winPctBefore - winPctAfter) * 10) / 10);
       cpLoss =
         analysisSource === "stockfish" && mateBeforeMover === null && mateAfterMover === null
@@ -680,21 +691,24 @@ export function analyzeGame(
 
       const isForcedMove = legalBeforeCount === 1;
 
-      // Horizon-noise clamping: never penalize #1 engine choice, forced single move, or faster/equal forced mate
+      // Horizon-noise clamping: never penalize #1 engine choice, forced single move, checkmate delivery, or faster/equal forced mate
       if (
         isBestMatch ||
         isForcedMove ||
+        isCheckmateNow ||
         (mateBeforeMover !== null &&
           mateBeforeMover > 0 &&
           mateAfterMover !== null &&
           mateAfterMover > 0 &&
           mateAfterMover <= mateBeforeMover)
       ) {
+        rawWinPctLoss = 0;
         winPctLoss = 0;
         cpLoss = 0;
       }
 
-      accuracy = Math.round(moveAccuracy(winPctLoss) * 10) / 10;
+      rawAccuracy = moveAccuracy(rawWinPctLoss, rawWinPctBefore);
+      accuracy = Math.round(rawAccuracy * 10) / 10;
 
       // MultiPV-2 gap when available (from Stockfish MultiPV-2 analysis)
       const curEntry = analysisArr[i];
@@ -702,9 +716,9 @@ export function analyzeGame(
       if (curEntry && (typeof curEntry.secondEval === "number" || typeof curEntry.secondMate === "number")) {
         const secondWinPct =
           Math.round(
-            winPctForColor({ eval: curEntry.secondEval, mate: curEntry.secondMate }, moveColor) * 10
+            winPctForColor({ eval: curEntry.secondEval, mate: curEntry.secondMate }, moveColor, avgGameRating) * 10
           ) / 10;
-        const rawBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor) * 10) / 10;
+        const rawBefore = Math.round(winPctForColor(evalBeforeEntry, moveColor, avgGameRating) * 10) / 10;
         multiPvWinPctGap = Math.max(0, Math.round((rawBefore - secondWinPct) * 10) / 10);
       }
 
@@ -839,11 +853,13 @@ export function analyzeGame(
       });
 
       if (classification === "book") {
+        rawAccuracy = 100;
         accuracy = 100;
         cpLoss = 0;
       } else {
         stillInBook = false;
         if (classification === "forced") {
+          rawAccuracy = 100;
           accuracy = 100;
           cpLoss = 0;
           winPctLoss = 0;
@@ -857,17 +873,21 @@ export function analyzeGame(
         }
       }
 
+      const accForMean = rawAccuracy ?? accuracy;
       if (moveColor === "white") {
         whiteBadges[classification]++;
-        whiteMoveAccs.push(accuracy);
-        whiteWinPctPairs.push({ before: winPctBefore, after: winPctAfter });
-        whitePhaseAccs[phase].push(accuracy);
+        // Forced single-legal moves display 100% on the move row but are excluded from game/phase accuracy means
+        if (classification !== "forced") {
+          whiteMoveAccs.push(accForMean);
+          whitePhaseAccs[phase].push(accForMean);
+        }
         whiteCpLosses.push(Math.min(1000, cpLoss));
       } else {
         blackBadges[classification]++;
-        blackMoveAccs.push(accuracy);
-        blackWinPctPairs.push({ before: winPctBefore, after: winPctAfter });
-        blackPhaseAccs[phase].push(accuracy);
+        if (classification !== "forced") {
+          blackMoveAccs.push(accForMean);
+          blackPhaseAccs[phase].push(accForMean);
+        }
         blackCpLosses.push(Math.min(1000, cpLoss));
       }
 
@@ -1077,17 +1097,21 @@ export function analyzeGame(
     );
   }
 
-  // Compute accuracies & ACPL using volatility-weighted + harmonic mean blending
-  const whiteComputedAcc = computeOverallAccuracy(whiteMoveAccs, whiteWinPctPairs);
-  const blackComputedAcc = computeOverallAccuracy(blackMoveAccs, blackWinPctPairs);
+  // Compute accuracies using calibrated CAPS2 v6 sqrt power mean (excluding forced single-legal moves)
+  const whiteComputedAcc =
+    computeOverallAccuracy(whiteMoveAccs) ?? (whiteBadges.forced > 0 ? 100 : null);
+  const blackComputedAcc =
+    computeOverallAccuracy(blackMoveAccs) ?? (blackBadges.forced > 0 ? 100 : null);
   const whiteAccuracy =
-    typeof raw.players.white.analysis?.accuracy === "number"
+    whiteComputedAcc ??
+    (typeof raw.players.white.analysis?.accuracy === "number"
       ? raw.players.white.analysis.accuracy
-      : whiteComputedAcc;
+      : null);
   const blackAccuracy =
-    typeof raw.players.black.analysis?.accuracy === "number"
+    blackComputedAcc ??
+    (typeof raw.players.black.analysis?.accuracy === "number"
       ? raw.players.black.analysis.accuracy
-      : blackComputedAcc;
+      : null);
 
   const userAccuracy = userColor === "white" ? whiteAccuracy : blackAccuracy;
   const opponentAccuracy = userColor === "white" ? blackAccuracy : whiteAccuracy;
@@ -1101,9 +1125,10 @@ export function analyzeGame(
         : null;
 
   const phaseAvg = (arr: number[], lichessVal?: number): number | null => {
+    const computed = computeOverallAccuracy(arr);
+    if (computed !== null) return computed;
     if (typeof lichessVal === "number") return lichessVal;
-    if (arr.length === 0) return null;
-    return Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10;
+    return null;
   };
 
   const whitePhases = {

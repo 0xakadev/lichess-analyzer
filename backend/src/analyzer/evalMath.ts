@@ -20,10 +20,33 @@ export function evalToCp(entry: LichessEvalEntry | null | undefined): number {
 }
 
 /**
- * Chess.com-calibrated Expected Points win% logistic formula from White's perspective (0..100).
- * Steepness k=0.0032 matches Chess.com's 5%/10%/20% Expected Points classification bands.
+ * Calibrated CAPS2 v6 (V2_R_asym_elok_sqrt_mean) parameters fitted across
+ * 444 pure 2023–2026 Chess.com reviewed games (888 player-sides, Elo 100–3428).
  */
-export function winPctWhite(entry: LichessEvalEntry | null | undefined): number {
+export const CAPS2_K0 = 0.002871;
+export const CAPS2_K1 = 0.000371;
+export const CAPS2_B = 0.042581;
+export const CAPS2_GAMMA = 1.612826;
+export const CAPS2_ASYM = 0.311255;
+
+export function caps2LogisticK(avgRating?: number | null): number {
+  if (typeof avgRating !== "number" || !Number.isFinite(avgRating)) {
+    return CAPS2_K0;
+  }
+  const raw = CAPS2_K0 + (CAPS2_K1 * (avgRating - 1500)) / 1000;
+  return Math.max(0.0005, Math.min(0.015, raw));
+}
+
+/**
+ * CAPS2 v6 rating-calibrated Expected Points win% logistic formula from White's perspective (0..100).
+ */
+export function winPctFromCpWhite(cp: number, avgRating?: number | null): number {
+  const clamped = Math.max(-MAX_CP, Math.min(MAX_CP, cp));
+  const k = caps2LogisticK(avgRating);
+  return 50 + 50 * (2 / (1 + Math.exp(-k * clamped)) - 1);
+}
+
+export function winPctWhite(entry: LichessEvalEntry | null | undefined, avgRating?: number | null): number {
   if (!entry) return 50;
   if (typeof entry.mate === "number") {
     if (entry.mate > 0) return 100;
@@ -31,24 +54,27 @@ export function winPctWhite(entry: LichessEvalEntry | null | undefined): number 
     return 50;
   }
   const cp = typeof entry.eval === "number" ? entry.eval : 0;
-  return 50 + 50 * (2 / (1 + Math.exp(-0.0032 * cp)) - 1);
+  return winPctFromCpWhite(cp, avgRating);
 }
 
-export function winPctForColor(entry: LichessEvalEntry | null | undefined, color: Color): number {
-  const whitePct = winPctWhite(entry);
+export function winPctForColor(
+  entry: LichessEvalEntry | null | undefined,
+  color: Color,
+  avgRating?: number | null
+): number {
+  const whitePct = winPctWhite(entry, avgRating);
   return color === "white" ? whitePct : 100 - whitePct;
 }
 
-export function winPctFromCpWhite(cp: number): number {
-  return 50 + 50 * (2 / (1 + Math.exp(-0.0032 * cp)) - 1);
-}
-
 /**
- * Chess.com CAPS2-calibrated move accuracy formula given Expected Points win% loss (>= 0).
+ * CAPS2 v6 asymmetric Weibull move accuracy given Expected Points win% loss (>= 0) and winPctBefore (0..100).
  */
-export function moveAccuracy(winPctLoss: number): number {
+export function moveAccuracy(winPctLoss: number, winPctBefore = 50): number {
   const loss = Math.max(0, winPctLoss);
-  const raw = 103.1668 * Math.exp(-0.085 * loss) - 3.1669;
+  if (loss === 0) return 100;
+  const scale = Math.max(0.1, Math.min(3.0, 1 + (CAPS2_ASYM * (winPctBefore - 50)) / 50));
+  const raw = 100 * Math.exp(-CAPS2_B * scale * Math.pow(loss, CAPS2_GAMMA));
+  if (raw < 1e-4) return 0;
   return Math.max(0, Math.min(100, raw));
 }
 
@@ -298,48 +324,21 @@ export function classifyMove(input: ClassifyMoveInput): MoveClassification {
 }
 
 /**
- * Aggregate move accuracies into a game accuracy using a blend of volatility-weighted and harmonic mean.
+ * Aggregate move accuracies into a game accuracy using the calibrated CAPS2 v6
+ * square-root power mean (p = 0.5, floor = 0): GameAcc = (mean(sqrt(a_i)))^2.
  */
 export function computeOverallAccuracy(
   moveAccuracies: number[],
-  moveWinPcts?: Array<{ before: number; after: number }>
+  _moveWinPcts?: Array<{ before: number; after: number }>
 ): number | null {
   if (moveAccuracies.length === 0) return null;
-
-  let weightedMean: number;
-  if (moveWinPcts && moveWinPcts.length === moveAccuracies.length && moveWinPcts.length >= 2) {
-    const n = moveAccuracies.length;
-    const radius = 2;
-    let weightedSum = 0;
-    let totalWeight = 0;
-
-    for (let i = 0; i < n; i++) {
-      const start = Math.max(0, i - radius);
-      const end = Math.min(n - 1, i + radius);
-      const samples: number[] = [];
-      for (let j = start; j <= end; j++) {
-        samples.push(moveWinPcts[j].before, moveWinPcts[j].after);
-      }
-      const avg = samples.reduce((s, v) => s + v, 0) / samples.length;
-      const variance = samples.reduce((s, v) => s + (v - avg) * (v - avg), 0) / samples.length;
-      const stdDev = Math.sqrt(variance);
-      const weight = Math.max(0.5, Math.min(12, stdDev));
-      weightedSum += moveAccuracies[i] * weight;
-      totalWeight += weight;
-    }
-    weightedMean = totalWeight > 0 ? weightedSum / totalWeight : moveAccuracies.reduce((a, b) => a + b, 0) / n;
-  } else {
-    weightedMean = moveAccuracies.reduce((a, b) => a + b, 0) / moveAccuracies.length;
+  let sqrtSum = 0;
+  for (let i = 0; i < moveAccuracies.length; i++) {
+    sqrtSum += Math.sqrt(Math.max(0, Math.min(100, moveAccuracies[i])));
   }
-
-  const harmonicInput = moveAccuracies.map((a) => Math.max(18, a));
-  const harmonic = harmonicInput.length / harmonicInput.reduce((s, a) => s + 1 / a, 0);
-  // CAPS2 school-grade calibration: volatility-weighted mean dominates with a gentle harmonic floor
-  const blended =
-    moveWinPcts && moveWinPcts.length === moveAccuracies.length && moveWinPcts.length >= 2
-      ? weightedMean * 0.72 + harmonic * 0.28
-      : weightedMean * 0.75 + harmonic * 0.25;
-  return Math.round(Math.max(0, Math.min(100, blended)) * 10) / 10;
+  const meanSqrt = sqrtSum / moveAccuracies.length;
+  const score = meanSqrt * meanSqrt;
+  return Math.round(Math.max(0, Math.min(100, score)) * 10) / 10;
 }
 
 /**

@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Chess } from "chess.js";
 import { formatClockPreset } from "./aggregator";
-import { classifyMove, computeOverallAccuracy, evalToCp, getPieceAtFenSquare, moveAccuracy, normalizeUci, winPctWhite } from "./evalMath";
+import {
+  CAPS2_K0,
+  caps2LogisticK,
+  classifyMove,
+  computeOverallAccuracy,
+  evalToCp,
+  getPieceAtFenSquare,
+  moveAccuracy,
+  normalizeUci,
+  winPctWhite,
+} from "./evalMath";
 import { detectPatternsForMove } from "./patternDetector";
 import { analyzeTradesForGame, classifyTradeType } from "./tradeAnalyzer";
 import { analyzeGame } from "./gameAnalyzer";
@@ -409,28 +419,15 @@ describe("analysis engine v2 improvements", () => {
     expect(getPieceAtFenSquare(startFen, "z9")).toBeNull();
   });
 
-  test("computeOverallAccuracy uses volatility-weighted blending when winPcts are provided", () => {
-    const accs = [98, 98, 98, 98, 15, 98];
-    const flatWinPcts = [
-      { before: 50, after: 50 },
-      { before: 50, after: 50 },
-      { before: 50, after: 50 },
-      { before: 50, after: 50 },
-      { before: 50, after: 50 },
-      { before: 50, after: 50 },
-    ];
-    const volatileWinPcts = [
-      { before: 50, after: 50 },
-      { before: 50, after: 51 },
-      { before: 51, after: 50 },
-      { before: 50, after: 50 },
-      { before: 80, after: 20 },
-      { before: 20, after: 20 },
-    ];
-    const flatAcc = computeOverallAccuracy(accs, flatWinPcts)!;
-    const volatileAcc = computeOverallAccuracy(accs, volatileWinPcts)!;
-    expect(volatileAcc).toBeLessThan(flatAcc);
-    expect(computeOverallAccuracy(accs)).not.toBeNull();
+  test("computeOverallAccuracy uses CAPS2 v6 sqrt power mean (p = 0.5, floor = 0)", () => {
+    const accs = [100, 100, 100, 100, 0];
+    const arithMean = accs.reduce((a, b) => a + b, 0) / accs.length; // 80
+    const score = computeOverallAccuracy(accs)!;
+    // sqrt-mean of [100,100,100,100,0] = (40/5)^2 = 64.0 — penalizes blunders more than plain mean (80)
+    // without collapsing like a pure harmonic mean
+    expect(score).toBe(64);
+    expect(score).toBeLessThan(arithMean);
+    expect(computeOverallAccuracy([])).toBeNull();
   });
 
   test("detects Legal's Mate indirect sacrifice as brilliant, and does not tag plain checkmate as brilliant", () => {
@@ -914,5 +911,85 @@ describe("engine v5 Chess.com Expected Points model & opening book", () => {
     expect(res.analyzed.moves[2].classification).toBe("book");
     expect(res.analyzed.moves[3].classification).toBe("book");
     expect(res.game.books).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("engine v6 calibrated CAPS2 (V2_R) accuracy model", () => {
+  test("caps2LogisticK scales monotonically with avgRating and falls back to CAPS2_K0", () => {
+    expect(caps2LogisticK(null)).toBe(CAPS2_K0);
+    expect(caps2LogisticK(undefined)).toBe(CAPS2_K0);
+    expect(caps2LogisticK(1500)).toBeCloseTo(CAPS2_K0, 9);
+    expect(caps2LogisticK(600)).toBeLessThan(caps2LogisticK(1500));
+    expect(caps2LogisticK(2800)).toBeGreaterThan(caps2LogisticK(1500));
+    expect(caps2LogisticK(-10000)).toBe(0.0005);
+    expect(caps2LogisticK(50000)).toBe(0.015);
+  });
+
+  test("moveAccuracy applies position-state asymmetry (ahead penalized more than lost)", () => {
+    expect(moveAccuracy(0, 50)).toBe(100);
+    expect(moveAccuracy(100, 50)).toBe(0);
+    expect(moveAccuracy(10, 80)).toBeLessThan(moveAccuracy(10, 50));
+    expect(moveAccuracy(10, 50)).toBeLessThan(moveAccuracy(10, 20));
+  });
+
+  test("computeOverallAccuracy computes exact sqrt power mean (p = 0.5, floor = 0)", () => {
+    expect(computeOverallAccuracy([])).toBeNull();
+    expect(computeOverallAccuracy([100, 100])).toBe(100);
+    expect(computeOverallAccuracy([100, 100, 100, 100, 0])).toBe(64);
+  });
+
+  test("analyzeGame excludes forced moves from mean, includes book at 100%, and prefers computed CAPS2 over Lichess summary", () => {
+    const raw: LichessGameRaw = {
+      id: "caps2v6a",
+      rated: true,
+      variant: "standard",
+      speed: "blitz",
+      perf: "blitz",
+      createdAt: 1785928985006,
+      lastMoveAt: 1785929441759,
+      status: "resign",
+      players: {
+        white: {
+          user: { name: "Hero", id: "hero" },
+          rating: 1500,
+          analysis: { inaccuracy: 0, mistake: 0, blunder: 0, accuracy: 12.3, acpl: 50 },
+        },
+        black: {
+          user: { name: "Villain", id: "villain" },
+          rating: 1500,
+          analysis: { inaccuracy: 0, mistake: 0, blunder: 0, accuracy: 19.7, acpl: 80 },
+        },
+      },
+      winner: "black",
+      opening: { eco: "C20", name: "King's Pawn Game", ply: 2 },
+      moves: "e4 e5 Qh5 Na6 Qxf7+ Kxf7",
+      analysis: [
+        { eval: 18, best: "e2e4" },
+        { eval: 20, best: "e7e5" },
+        { eval: 25, best: "g1f3" },
+        { eval: 220, best: "b8c6" },
+        { eval: -300, best: "h5e5" },
+        { eval: -300, best: "e8f7" },
+      ],
+    };
+    const res = analyzeGame(raw, "Villain")!;
+    expect(res.analyzed.moves[1].classification).toBe("book");
+    expect(res.analyzed.moves[1].accuracy).toBe(100);
+    expect(res.analyzed.moves[5].san).toBe("Kxf7");
+    expect(res.analyzed.moves[5].classification).toBe("forced");
+    expect(res.analyzed.moves[5].accuracy).toBe(100);
+
+    // Black's 3... Kxf7 is forced and excluded; only 1... e5 (book=100) and 2... Na6 (<100) count
+    const na6Acc = moveAccuracy(
+      winPctWhite({ eval: 220 }, 1500) - winPctWhite({ eval: 25 }, 1500),
+      100 - winPctWhite({ eval: 25 }, 1500)
+    );
+    const expectedBlack = computeOverallAccuracy([100, na6Acc])!;
+    const ifForcedIncluded = computeOverallAccuracy([100, na6Acc, 100])!;
+    expect(res.game.user_accuracy).toBe(expectedBlack);
+    expect(res.game.user_accuracy).toBeLessThan(ifForcedIncluded);
+    // Computed CAPS2 accuracy overrides Lichess summary accuracy (12.3 / 19.7)
+    expect(res.game.opponent_accuracy).not.toBe(12.3);
+    expect(res.game.user_accuracy).not.toBe(19.7);
   });
 });

@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { BarChart3, Cpu, Loader2, Play, RotateCcw, X } from "lucide-react";
+import { Chess } from "chess.js";
+import { computeCaps2Accuracy, moveAccuracyCaps2, winPctFromEval } from "@/lib/caps2";
 import { formatEvalScore } from "@/lib/format";
 import type { MoveNode } from "@/lib/moveTree";
 import type { AnalyzedMove, MoveClassification } from "@/lib/types";
@@ -16,21 +18,6 @@ const EvalGraph = dynamic(
   () => import("@/components/charts/EvalGraph").then((m) => m.EvalGraph),
   { ssr: false, loading: () => <div className="h-[96px] w-full rounded-md bg-muted/40 animate-pulse" /> }
 );
-
-function winPctFromEval(cp: number | null, mate: number | null): number {
-  if (typeof mate === "number") {
-    if (mate > 0) return 100;
-    if (mate < 0) return 0;
-    return 50;
-  }
-  const c = cp ?? 0;
-  return 50 + 50 * (2 / (1 + Math.exp(-0.0032 * c)) - 1);
-}
-
-function moveAccuracyFromLoss(winLoss: number): number {
-  if (winLoss <= 0) return 100;
-  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.085 * winLoss) - 3.1669));
-}
 
 function classifyByExpectedPoints(opts: {
   ply: number;
@@ -77,36 +64,6 @@ function classifyByExpectedPoints(opts: {
   if (isBest || winLoss <= 0.15) return "best";
   if (winLoss <= 2.0) return "excellent";
   return "good";
-}
-
-function computeCaps2Accuracy(
-  accs: number[],
-  winPcts: Array<{ before: number; after: number }>
-): number {
-  if (accs.length === 0) return 0;
-  let weightedMean: number;
-  if (winPcts.length === accs.length && accs.length >= 2) {
-    let wSum = 0;
-    let totalW = 0;
-    for (let i = 0; i < accs.length; i++) {
-      const start = Math.max(0, i - 2);
-      const end = Math.min(accs.length - 1, i + 2);
-      const samples: number[] = [];
-      for (let j = start; j <= end; j++) {
-        samples.push(winPcts[j].before, winPcts[j].after);
-      }
-      const mean = samples.reduce((s, v) => s + v, 0) / samples.length;
-      const variance = samples.reduce((s, v) => s + (v - mean) * (v - mean), 0) / samples.length;
-      const weight = Math.max(0.5, Math.min(12, Math.sqrt(variance)));
-      wSum += accs[i] * weight;
-      totalW += weight;
-    }
-    weightedMean = totalW > 0 ? wSum / totalW : accs.reduce((a, b) => a + b, 0) / accs.length;
-  } else {
-    weightedMean = accs.reduce((a, b) => a + b, 0) / accs.length;
-  }
-  const harmonic = accs.length / accs.reduce((s, a) => s + 1 / Math.max(18, a), 0);
-  return Math.round(Math.max(0, Math.min(100, weightedMean * 0.72 + harmonic * 0.28)) * 10) / 10;
 }
 
 function estimateRatingFromAccuracy(accuracy: number): number {
@@ -186,8 +143,6 @@ function buildReport(
   const blackCounts = emptyCounts();
   const whiteAccs: number[] = [];
   const blackAccs: number[] = [];
-  const whiteWinPcts: Array<{ before: number; after: number }> = [];
-  const blackWinPcts: Array<{ before: number; after: number }> = [];
   const moves: ReportMoveSummary[] = [];
   const graphMoves: AnalyzedMove[] = [];
 
@@ -210,9 +165,32 @@ function buildReport(
     const moverWhite = color === "white";
     const wBefore = moverWhite ? wBeforeWhite : 100 - wBeforeWhite;
     const wAfter = moverWhite ? wAfterWhite : 100 - wAfterWhite;
-    const winLoss = Math.max(0, wBefore - wAfter);
-    const accuracy = moveAccuracyFromLoss(winLoss);
     const isBest = Boolean(entry.best && entry.best === uci);
+    const isCheckmate = san.endsWith("#");
+
+    let isForced = false;
+    if (i > 0 && nodes[i - 1].fen) {
+      try {
+        isForced = new Chess(nodes[i - 1].fen).moves().length === 1;
+      } catch {
+        isForced = false;
+      }
+    }
+
+    const prevMateForMover = prevMate === null ? null : moverWhite ? prevMate : -prevMate;
+    const nextMateForMover = nextMate === null ? null : moverWhite ? nextMate : -nextMate;
+    const matePreserved =
+      prevMateForMover !== null &&
+      prevMateForMover > 0 &&
+      nextMateForMover !== null &&
+      nextMateForMover > 0 &&
+      nextMateForMover <= prevMateForMover;
+
+    const winLoss =
+      isBest || isForced || isCheckmate || matePreserved
+        ? 0
+        : Math.max(0, wBefore - wAfter);
+    let rawAccuracy = moveAccuracyCaps2(winLoss, wBefore);
 
     let secondGap: number | null = null;
     if (typeof entry.secondEval === "number" || typeof entry.secondMate === "number") {
@@ -221,28 +199,31 @@ function buildReport(
       secondGap = Math.max(0, wBefore - wSecond);
     }
 
-    const classification = classifyByExpectedPoints({
-      ply: i,
-      winBefore: wBefore,
-      winAfter: wAfter,
-      winLoss,
-      isBest,
-      prevOppWinLoss,
-      secondGap,
-    });
+    const classification: MoveClassification = isForced
+      ? "forced"
+      : classifyByExpectedPoints({
+          ply: i,
+          winBefore: wBefore,
+          winAfter: wAfter,
+          winLoss,
+          isBest,
+          prevOppWinLoss,
+          secondGap,
+        });
+    if (classification === "book" || classification === "forced") {
+      rawAccuracy = 100;
+    }
     prevOppWinLoss = winLoss;
 
     if (moverWhite) {
       whiteCounts[classification]++;
-      if (classification !== "book") {
-        whiteAccs.push(accuracy);
-        whiteWinPcts.push({ before: wBefore, after: wAfter });
+      if (classification !== "forced") {
+        whiteAccs.push(rawAccuracy);
       }
     } else {
       blackCounts[classification]++;
-      if (classification !== "book") {
-        blackAccs.push(accuracy);
-        blackWinPcts.push({ before: wBefore, after: wAfter });
+      if (classification !== "forced") {
+        blackAccs.push(rawAccuracy);
       }
     }
 
@@ -258,7 +239,7 @@ function buildReport(
       mateBefore: prevMate,
       mateAfter: nextMate,
       winLoss: Math.round(winLoss * 10) / 10,
-      accuracy: Math.round(accuracy * 10) / 10,
+      accuracy: Math.round(rawAccuracy * 10) / 10,
       classification,
       bestUci: entry.best ?? null,
       variation: entry.variation ?? null,
@@ -286,7 +267,7 @@ function buildReport(
       winPctAfter: Math.round(wAfter * 10) / 10,
       winPctLoss: Math.round(winLoss * 10) / 10,
       cpLoss: null,
-      accuracy: Math.round(accuracy * 10) / 10,
+      accuracy: Math.round(rawAccuracy * 10) / 10,
       classification,
       bestSan: entry.variation?.split(" ")[0] ?? entry.best ?? null,
       bestUci: entry.best ?? null,
@@ -307,8 +288,8 @@ function buildReport(
     prevMate = nextMate;
   }
 
-  const whiteAccuracy = computeCaps2Accuracy(whiteAccs, whiteWinPcts);
-  const blackAccuracy = computeCaps2Accuracy(blackAccs, blackWinPcts);
+  const whiteAccuracy = computeCaps2Accuracy(whiteAccs) ?? (whiteCounts.forced > 0 ? 100 : 0);
+  const blackAccuracy = computeCaps2Accuracy(blackAccs) ?? (blackCounts.forced > 0 ? 100 : 0);
 
   const keyMoments = moves
     .filter(

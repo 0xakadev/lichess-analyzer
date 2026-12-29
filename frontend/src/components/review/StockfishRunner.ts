@@ -1,6 +1,7 @@
 "use client";
 
 import { Chess } from "chess.js";
+import { winPctFromEval } from "@/lib/caps2";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -100,13 +101,7 @@ function pvUciToSan(fen: string, pvUci: string[], limit = 12): string[] {
 }
 
 function winPctFromWhiteEval(entry: StockfishEvalEntry): number {
-  if (typeof entry.mate === "number") {
-    if (entry.mate > 0) return 100;
-    if (entry.mate < 0) return 0;
-    return 50;
-  }
-  const cp = entry.eval ?? 0;
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  return winPctFromEval(entry.eval ?? null, entry.mate ?? null);
 }
 
 export class StockfishClient {
