@@ -1,4 +1,11 @@
 import type { GameStore, UserCacheData } from "../services/gameStore";
+import {
+  MOTIF_LABELS,
+  computePuzzleMetrics,
+  detectMotifsForPuzzle,
+  isAlreadyHopeless,
+  parseVariationLine,
+} from "./patternDetector";
 import type {
   AnalyzedGamePayload,
   FilterParams,
@@ -699,7 +706,8 @@ export async function getTimeControlReports(store: GameStore, username: string, 
       };
     });
 
-  // Tilt & streaks (chronological)
+  // Tilt & streaks (chronological, 30m session boundary)
+  const SESSION_GAP_MS = 30 * 60 * 1000;
   const chrono = [...games].sort((a, b) => a.created_at - b.created_at);
   let curWin = 0;
   let curLoss = 0;
@@ -710,29 +718,90 @@ export async function getTimeControlReports(store: GameStore, username: string, 
   let afterLossGames = 0;
   let afterLossWins = 0;
   const tiltBuckets = {
-    afterWin: { games: 0, wins: 0 },
-    after1Loss: { games: 0, wins: 0 },
-    after2PlusLoss: { games: 0, wins: 0 },
+    afterWin: { games: 0, wins: 0, accs: [] as number[] },
+    after1Loss: { games: 0, wins: 0, accs: [] as number[] },
+    after2PlusLoss: { games: 0, wins: 0, accs: [] as number[] },
   };
+  const afterLossAccs: number[] = [];
+
+  const fatigueDefs = [
+    { key: "g1", label: "Game 1", match: (n: number) => n === 1 },
+    { key: "g2", label: "Game 2", match: (n: number) => n === 2 },
+    { key: "g3", label: "Game 3", match: (n: number) => n === 3 },
+    { key: "g4", label: "Game 4", match: (n: number) => n === 4 },
+    { key: "g5_6", label: "Game 5–6", match: (n: number) => n >= 5 && n <= 6 },
+    { key: "g7p", label: "Game 7+", match: (n: number) => n >= 7 },
+  ];
+  const fatigueBuckets = fatigueDefs.map((d) => ({
+    ...d,
+    games: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    accs: [] as number[],
+    blunders: 0,
+    analyzed: 0,
+  }));
 
   let prevResult: string | null = null;
   let prevLossRun = 0;
+  let prevGameAt: number | null = null;
+  let sessionGameNum = 0;
+  let totalSessions = 0;
+  const sessionLengths: number[] = [];
+
   for (const g of chrono) {
+    const isNewSession = prevGameAt === null || g.created_at - prevGameAt > SESSION_GAP_MS;
+    if (isNewSession) {
+      if (sessionGameNum > 0) sessionLengths.push(sessionGameNum);
+      totalSessions++;
+      sessionGameNum = 1;
+      // Only carry tilt transitions within the same session
+      prevResult = null;
+      prevLossRun = 0;
+    } else {
+      sessionGameNum++;
+    }
+    prevGameAt = g.created_at;
+
+    const fBucket = fatigueBuckets.find((b) => b.match(sessionGameNum))!;
+    fBucket.games++;
+    if (g.result === "win") fBucket.wins++;
+    else if (g.result === "loss") fBucket.losses++;
+    else fBucket.draws++;
+    if (g.has_analysis >= 1) {
+      fBucket.analyzed++;
+      fBucket.blunders += g.blunders;
+      if (g.user_accuracy !== null) fBucket.accs.push(g.user_accuracy);
+    }
+
     if (prevResult === "win") {
       afterWinGames++;
       tiltBuckets.afterWin.games++;
+      if (g.has_analysis >= 1 && g.user_accuracy !== null) {
+        tiltBuckets.afterWin.accs.push(g.user_accuracy);
+      }
       if (g.result === "win") {
         afterWinWins++;
         tiltBuckets.afterWin.wins++;
       }
     } else if (prevResult === "loss") {
       afterLossGames++;
+      if (g.has_analysis >= 1 && g.user_accuracy !== null) {
+        afterLossAccs.push(g.user_accuracy);
+      }
       if (g.result === "win") afterLossWins++;
       if (prevLossRun >= 2) {
         tiltBuckets.after2PlusLoss.games++;
+        if (g.has_analysis >= 1 && g.user_accuracy !== null) {
+          tiltBuckets.after2PlusLoss.accs.push(g.user_accuracy);
+        }
         if (g.result === "win") tiltBuckets.after2PlusLoss.wins++;
       } else {
         tiltBuckets.after1Loss.games++;
+        if (g.has_analysis >= 1 && g.user_accuracy !== null) {
+          tiltBuckets.after1Loss.accs.push(g.user_accuracy);
+        }
         if (g.result === "win") tiltBuckets.after1Loss.wins++;
       }
     }
@@ -753,6 +822,355 @@ export async function getTimeControlReports(store: GameStore, username: string, 
       prevLossRun = 0;
     }
     prevResult = g.result;
+  }
+  if (sessionGameNum > 0) sessionLengths.push(sessionGameNum);
+
+  const afterWinWinRate = pct(afterWinWins, afterWinGames);
+  const afterLossWinRate = pct(afterLossWins, afterLossGames);
+  const tiltDropDelta =
+    afterWinGames >= 3 && afterLossGames >= 3 ? round1(afterWinWinRate - afterLossWinRate) ?? 0 : 0;
+  const afterWinAvgAcc = round1(avg(tiltBuckets.afterWin.accs));
+  const afterLossAvgAcc = round1(avg(afterLossAccs));
+  const after2PlusLossAvgAcc = round1(avg(tiltBuckets.after2PlusLoss.accs));
+  const accuracyTiltDelta =
+    afterWinAvgAcc !== null && afterLossAvgAcc !== null
+      ? round1(afterWinAvgAcc - afterLossAvgAcc)
+      : null;
+
+  let tiltSeverity: "none" | "mild" | "moderate" | "severe" = "none";
+  if (afterLossGames >= 5) {
+    if (tiltDropDelta >= 15 || (accuracyTiltDelta !== null && accuracyTiltDelta >= 5)) {
+      tiltSeverity = "severe";
+    } else if (tiltDropDelta >= 9 || (accuracyTiltDelta !== null && accuracyTiltDelta >= 3)) {
+      tiltSeverity = "moderate";
+    } else if (tiltDropDelta >= 5 || (accuracyTiltDelta !== null && accuracyTiltDelta >= 1.8)) {
+      tiltSeverity = "mild";
+    }
+  }
+
+  const sessionFatigue = fatigueBuckets.map((b) => ({
+    key: b.key,
+    label: b.label,
+    games: b.games,
+    wins: b.wins,
+    draws: b.draws,
+    losses: b.losses,
+    winRate: pct(b.wins, b.games),
+    avgAccuracy: round1(avg(b.accs)),
+    blunderRate: b.analyzed > 0 ? round1(b.blunders / b.analyzed) : null,
+  }));
+
+  const earlyGames = fatigueBuckets[0].games + fatigueBuckets[1].games;
+  const earlyWinRate = earlyGames >= 5 ? pct(fatigueBuckets[0].wins + fatigueBuckets[1].wins, earlyGames) : null;
+  const earlyAcc = earlyGames >= 5 ? avg([...fatigueBuckets[0].accs, ...fatigueBuckets[1].accs]) : null;
+  let fatigueCliffGame: string | null = null;
+  if (earlyWinRate !== null) {
+    for (let i = 2; i < sessionFatigue.length; i++) {
+      const b = sessionFatigue[i];
+      if (b.games < 5) continue;
+      const wrDrop = earlyWinRate - b.winRate;
+      const accDrop = earlyAcc !== null && b.avgAccuracy !== null ? earlyAcc - b.avgAccuracy : 0;
+      if (wrDrop >= 7 || accDrop >= 3) {
+        fatigueCliffGame = b.label;
+        break;
+      }
+    }
+  }
+
+  // Rolling Form / EWMA Accuracy & Win Score Trend
+  const ewmaAlpha = 0.2;
+  const analyzedChrono = chrono.filter((g) => g.has_analysis >= 1 && g.user_accuracy !== null);
+  let ewmaAcc: number | null = null;
+  let ewmaScore: number | null = null;
+  const formSeriesAll: Array<{
+    index: number;
+    gameId: string;
+    created_at: number;
+    speed: string;
+    accuracy: number;
+    ewmaAccuracy: number;
+    ewmaWinRate: number;
+    result: string;
+  }> = [];
+
+  for (let i = 0; i < analyzedChrono.length; i++) {
+    const g = analyzedChrono[i];
+    const acc = g.user_accuracy!;
+    const score = g.result === "win" ? 100 : g.result === "draw" ? 50 : 0;
+    ewmaAcc = ewmaAcc === null ? acc : ewmaAlpha * acc + (1 - ewmaAlpha) * ewmaAcc;
+    ewmaScore = ewmaScore === null ? score : ewmaAlpha * score + (1 - ewmaAlpha) * ewmaScore;
+    formSeriesAll.push({
+      index: i + 1,
+      gameId: g.id,
+      created_at: g.created_at,
+      speed: g.speed,
+      accuracy: round1(acc) ?? acc,
+      ewmaAccuracy: round1(ewmaAcc) ?? ewmaAcc,
+      ewmaWinRate: round1(ewmaScore) ?? ewmaScore,
+      result: g.result,
+    });
+  }
+
+  const baselineAcc = round1(avg(analyzedChrono.map((g) => g.user_accuracy!)));
+  const currentEwmaAcc = ewmaAcc !== null ? round1(ewmaAcc) : null;
+  const currentEwmaWinRate = ewmaScore !== null ? round1(ewmaScore) : null;
+  const formDeltaAcc =
+    currentEwmaAcc !== null && baselineAcc !== null ? round1(currentEwmaAcc - baselineAcc) : null;
+  let trendLabel: "hot" | "steady" | "cooling" | "slumping" = "steady";
+  if (formDeltaAcc !== null) {
+    if (formDeltaAcc >= 2.5) trendLabel = "hot";
+    else if (formDeltaAcc <= -5.5) trendLabel = "slumping";
+    else if (formDeltaAcc <= -2.5) trendLabel = "cooling";
+  }
+
+  // Rating-Adjusted Opponent Difficulty Buckets (Elo expected score)
+  const oppDefs = [
+    { key: "much_lower", label: "Much Lower (<-100)", match: (d: number) => d < -100 },
+    { key: "lower", label: "Lower (-100 to -25)", match: (d: number) => d >= -100 && d < -25 },
+    { key: "equal", label: "Equal (±25)", match: (d: number) => d >= -25 && d <= 25 },
+    { key: "higher", label: "Higher (+25 to +100)", match: (d: number) => d > 25 && d <= 100 },
+    { key: "much_higher", label: "Much Higher (>+100)", match: (d: number) => d > 100 },
+  ];
+  const oppBucketsRaw = oppDefs.map((d) => ({
+    ...d,
+    games: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    expectedSum: 0,
+    diffSum: 0,
+    accs: [] as number[],
+  }));
+
+  for (const g of games) {
+    if (g.user_rating === null || g.opponent_rating === null) continue;
+    const diff = g.opponent_rating - g.user_rating;
+    const expected = 1 / (1 + Math.pow(10, diff / 400));
+    const ob = oppBucketsRaw.find((b) => b.match(diff))!;
+    ob.games++;
+    ob.expectedSum += expected;
+    ob.diffSum += diff;
+    if (g.result === "win") ob.wins++;
+    else if (g.result === "loss") ob.losses++;
+    else ob.draws++;
+    if (g.has_analysis >= 1 && g.user_accuracy !== null) ob.accs.push(g.user_accuracy);
+  }
+
+  const opponentBuckets = oppBucketsRaw.map((b) => {
+    const scorePct = b.games > 0 ? round1(((b.wins + b.draws * 0.5) / b.games) * 100) ?? 0 : 0;
+    const expectedScorePct = b.games > 0 ? round1((b.expectedSum / b.games) * 100) ?? 0 : 0;
+    return {
+      key: b.key,
+      label: b.label,
+      games: b.games,
+      wins: b.wins,
+      draws: b.draws,
+      losses: b.losses,
+      winRate: pct(b.wins, b.games),
+      scorePct,
+      expectedScorePct,
+      performanceDeltaPct: b.games > 0 ? round1(scorePct - expectedScorePct) ?? 0 : 0,
+      avgAccuracy: round1(avg(b.accs)),
+      avgRatingDiff: b.games > 0 ? Math.round(b.diffSum / b.games) : 0,
+    };
+  });
+
+  // Phase Consistency & Advantage Conversion
+  const phaseStats = (["opening", "middlegame", "endgame"] as const).map((phase) => {
+    const vals: number[] = [];
+    for (const g of games) {
+      if (g.has_analysis < 1) continue;
+      const v =
+        phase === "opening"
+          ? g.opening_accuracy
+          : phase === "middlegame"
+            ? g.middlegame_accuracy
+            : g.endgame_accuracy;
+      if (v !== null) vals.push(v);
+    }
+    const mean = avg(vals);
+    let stdDev: number | null = null;
+    if (mean !== null && vals.length >= 2) {
+      let variance = 0;
+      for (const v of vals) variance += (v - mean) * (v - mean);
+      stdDev = Math.sqrt(variance / vals.length);
+    }
+    const lowCount = vals.filter((v) => v < 70).length;
+    const strongCount = vals.filter((v) => v >= 85).length;
+    return {
+      phase,
+      games: vals.length,
+      avgAccuracy: round1(mean),
+      stdDev: round1(stdDev),
+      consistencyScore:
+        stdDev !== null ? Math.max(0, Math.min(100, Math.round(100 - stdDev * 2.5))) : null,
+      lowAccRate: pct(lowCount, vals.length),
+      strongAccRate: pct(strongCount, vals.length),
+    };
+  });
+
+  let advTotal = 0;
+  let advConverted = 0;
+  let advDrawn = 0;
+  let advThrown = 0;
+  let blunderFreeGames = 0;
+  let blunderFreeWins = 0;
+  let withBlunderGames = 0;
+  let withBlunderWins = 0;
+
+  for (const g of games) {
+    if (g.max_advantage_cp !== null && g.max_advantage_cp >= 200) {
+      advTotal++;
+      if (g.result === "win") advConverted++;
+      else if (g.result === "draw") advDrawn++;
+      else advThrown++;
+    }
+    if (g.has_analysis >= 1) {
+      if (g.blunders === 0) {
+        blunderFreeGames++;
+        if (g.result === "win") blunderFreeWins++;
+      } else {
+        withBlunderGames++;
+        if (g.result === "win") withBlunderWins++;
+      }
+    }
+  }
+
+  const conversion = {
+    winningPositions: advTotal,
+    converted: advConverted,
+    drawn: advDrawn,
+    thrown: advThrown,
+    conversionRate: pct(advConverted, advTotal),
+    blunderFreeGames,
+    blunderFreeRate: pct(blunderFreeGames, blunderFreeGames + withBlunderGames),
+    blunderFreeWinRate: pct(blunderFreeWins, blunderFreeGames),
+    withBlunderWinRate: pct(withBlunderWins, withBlunderGames),
+  };
+
+  // Actionable Coaching Takeaways
+  const takeaways: Array<{
+    id: string;
+    category: string;
+    tone: "danger" | "warning" | "info" | "success";
+    title: string;
+    stat: string;
+    action: string;
+  }> = [];
+
+  if (tiltSeverity === "severe" || tiltSeverity === "moderate") {
+    takeaways.push({
+      id: "tilt_drop",
+      category: "Tilt",
+      tone: tiltSeverity === "severe" ? "danger" : "warning",
+      title: "Post-Loss Tilt Detected",
+      stat: `-${tiltDropDelta.toFixed(1)}% WR`,
+      action: `Win rate falls from ${afterWinWinRate}% after a win to ${afterLossWinRate}% after a loss${accuracyTiltDelta !== null && accuracyTiltDelta > 0 ? ` (${accuracyTiltDelta.toFixed(1)}% lower accuracy)` : ""}. Take a 5-minute reset after 2 consecutive losses.`,
+    });
+  }
+
+  if (fatigueCliffGame) {
+    const cliff = sessionFatigue.find((b) => b.label === fatigueCliffGame);
+    if (cliff) {
+      takeaways.push({
+        id: "session_fatigue",
+        category: "Stamina",
+        tone: "warning",
+        title: `Session Fatigue Starts at ${cliff.label}`,
+        stat: `${cliff.winRate}% WR`,
+        action: `Your sharpest play is in Games 1–2 (${earlyWinRate ?? 0}% WR). Consider capping rated sessions before ${cliff.label} or switching to unrated puzzles.`,
+      });
+    }
+  }
+
+  if (formDeltaAcc !== null && currentEwmaAcc !== null && analyzedChrono.length >= 6) {
+    if (trendLabel === "hot") {
+      takeaways.push({
+        id: "ewma_form",
+        category: "Form",
+        tone: "success",
+        title: "Strong Recent Accuracy Form",
+        stat: `+${formDeltaAcc.toFixed(1)}%`,
+        action: `EWMA accuracy (${currentEwmaAcc}%) is running ahead of your ${baselineAcc}% baseline. Keep playing your current time controls and openings.`,
+      });
+    } else if (trendLabel === "slumping" || trendLabel === "cooling") {
+      takeaways.push({
+        id: "ewma_form",
+        category: "Form",
+        tone: trendLabel === "slumping" ? "danger" : "warning",
+        title: trendLabel === "slumping" ? "Accuracy Slump" : "Cooling Form",
+        stat: `${formDeltaAcc.toFixed(1)}%`,
+        action: `EWMA accuracy (${currentEwmaAcc}%) trails your ${baselineAcc}% baseline. Warm up with 5–10 tactics puzzles before starting rated games.`,
+      });
+    }
+  }
+
+  if (advTotal >= 5 && conversion.conversionRate < 65) {
+    takeaways.push({
+      id: "conversion",
+      category: "Conversion",
+      tone: conversion.conversionRate < 50 ? "danger" : "warning",
+      title: "Winning Positions Slipping Away",
+      stat: `${conversion.conversionRate}% converted`,
+      action: `You converted ${advConverted} of ${advTotal} +2.0 positions (${advThrown} losses). Slow down when ahead and prioritize trades into winning endgames.`,
+    });
+  }
+
+  const validPhases = phaseStats.filter((p) => p.games >= 3 && p.avgAccuracy !== null);
+  if (validPhases.length >= 2) {
+    const weakestPhase = [...validPhases].sort((a, b) => (a.avgAccuracy ?? 100) - (b.avgAccuracy ?? 100))[0];
+    const strongestPhase = [...validPhases].sort((a, b) => (b.avgAccuracy ?? 0) - (a.avgAccuracy ?? 0))[0];
+    if ((strongestPhase.avgAccuracy ?? 0) - (weakestPhase.avgAccuracy ?? 0) >= 3.5) {
+      takeaways.push({
+        id: "phase_gap",
+        category: "Phase",
+        tone: "info",
+        title: `${weakestPhase.phase[0].toUpperCase()}${weakestPhase.phase.slice(1)} Is Your Biggest Lever`,
+        stat: `${weakestPhase.avgAccuracy}% avg`,
+        action: `Trails your ${strongestPhase.phase} (${strongestPhase.avgAccuracy}%). Consistency score: ${weakestPhase.consistencyScore ?? "—"}/100 with ${weakestPhase.lowAccRate}% games below 70%.`,
+      });
+    }
+  }
+
+  const lowerBucket = opponentBuckets.find((b) => b.key === "lower" || b.key === "much_lower");
+  const eligibleLower = opponentBuckets.filter((b) => (b.key === "lower" || b.key === "much_lower") && b.games >= 5);
+  if (eligibleLower.some((b) => b.performanceDeltaPct <= -6)) {
+    const worst = [...eligibleLower].sort((a, b) => a.performanceDeltaPct - b.performanceDeltaPct)[0];
+    takeaways.push({
+      id: "opp_underperf",
+      category: "Matchup",
+      tone: "warning",
+      title: `Underperforming vs ${worst.label}`,
+      stat: `${worst.performanceDeltaPct}% vs Elo`,
+      action: `Scoring ${worst.scorePct}% vs ${worst.expectedScorePct}% expected against lower-rated opponents. Avoid forcing speculative traps when playing down.`,
+    });
+  } else if (lowerBucket) {
+    const bestHigher = opponentBuckets
+      .filter((b) => (b.key === "higher" || b.key === "much_higher") && b.games >= 5 && b.performanceDeltaPct >= 6)
+      .sort((a, b) => b.performanceDeltaPct - a.performanceDeltaPct)[0];
+    if (bestHigher) {
+      takeaways.push({
+        id: "opp_overperf",
+        category: "Matchup",
+        tone: "success",
+        title: `Giant-Killer vs ${bestHigher.label}`,
+        stat: `+${bestHigher.performanceDeltaPct}% vs Elo`,
+        action: `Scoring ${bestHigher.scorePct}% against ${bestHigher.expectedScorePct}% expected when playing up. Trust that calculation against peers too.`,
+      });
+    }
+  }
+
+  const colorGap = pct(colorStats.white.wins, colorStats.white.games) - pct(colorStats.black.wins, colorStats.black.games);
+  if (colorStats.white.games >= 8 && colorStats.black.games >= 8 && Math.abs(colorGap) >= 10) {
+    const weaker = colorGap > 0 ? "Black" : "White";
+    takeaways.push({
+      id: "color_gap",
+      category: "Repertoire",
+      tone: "info",
+      title: `${weaker} Repertoire Trails by ${Math.abs(colorGap).toFixed(1)}%`,
+      stat: `${weaker} focus`,
+      action: `Review your most common ${weaker.toLowerCase()} opening leaks on the Openings page to narrow the gap.`,
+    });
   }
 
   return {
@@ -796,16 +1214,40 @@ export async function getTimeControlReports(store: GameStore, username: string, 
     tilt: {
       maxWinStreak,
       maxLossStreak,
-      afterWinWinRate: pct(afterWinWins, afterWinGames),
-      afterLossWinRate: pct(afterLossWins, afterLossGames),
+      afterWinWinRate,
+      afterLossWinRate,
       afterWinGames,
       afterLossGames,
+      tiltDropDelta,
+      afterWinAvgAcc,
+      afterLossAvgAcc,
+      after2PlusLossAvgAcc,
+      accuracyTiltDelta,
+      tiltSeverity,
+      sessionGapMin: 30,
+      totalSessions,
+      avgSessionLength: round1(avg(sessionLengths)),
+      fatigueCliffGame,
+      sessionFatigue,
       buckets: [
         { label: "After a Win", games: tiltBuckets.afterWin.games, winRate: pct(tiltBuckets.afterWin.wins, tiltBuckets.afterWin.games) },
         { label: "After 1 Loss", games: tiltBuckets.after1Loss.games, winRate: pct(tiltBuckets.after1Loss.wins, tiltBuckets.after1Loss.games) },
         { label: "After 2+ Losses", games: tiltBuckets.after2PlusLoss.games, winRate: pct(tiltBuckets.after2PlusLoss.wins, tiltBuckets.after2PlusLoss.games) },
       ],
     },
+    form: {
+      currentEwmaAcc,
+      baselineAcc,
+      formDeltaAcc,
+      currentEwmaWinRate,
+      trendLabel,
+      analyzedCount: analyzedChrono.length,
+      series: formSeriesAll.slice(-40),
+    },
+    opponentBuckets,
+    phaseAnalysis: phaseStats,
+    conversion,
+    takeaways: takeaways.slice(0, 6),
     hourly: hourMap,
   };
 }
@@ -968,6 +1410,21 @@ export async function getPatternsReport(store: GameStore, username: string, filt
     game_result: string;
   };
 
+  type PuzzleDrillItem = EnrichedPattern & {
+    quality_score: number;
+    puzzle_rating: number;
+    difficulty: "easy" | "medium" | "hard" | "master";
+    difficulty_label: "Easy" | "Medium" | "Hard" | "Master";
+    expected_points_loss: number;
+    motifs: string[];
+    variation_uci: string[];
+    variation_san: string[];
+    is_multi_move: boolean;
+    time_pressure: boolean;
+    mate_before: number | null;
+    prev_move: { from: string; to: string; san: string; uci: string } | null;
+  };
+
   const groupMap = new Map<
     string,
     {
@@ -982,11 +1439,17 @@ export async function getPatternsReport(store: GameStore, username: string, filt
     }
   >();
 
-  const drillCandidates: EnrichedPattern[] = [];
+  const drillByPos = new Map<string, PuzzleDrillItem>();
+  let filteredOutHopelessCount = 0;
 
   for (const r of analyzedGames) {
     const g = r.game;
     const isRecent = recentIds.has(g.id);
+    const movesByPly = new Map<number, (typeof r.analyzed.moves)[number]>();
+    for (const mv of r.analyzed.moves) {
+      movesByPly.set(mv.ply, mv);
+    }
+
     for (const p of r.patternEvents) {
       const meta = PATTERN_META[p.pattern_type];
       const enriched: EnrichedPattern = {
@@ -1023,7 +1486,101 @@ export async function getPatternsReport(store: GameStore, username: string, filt
       }
 
       if (p.best_uci && p.best_uci.length >= 4 && p.fen_before) {
-        drillCandidates.push(enriched);
+        const evalBeforeUser = p.user_color === "white" ? p.eval_before_cp : -p.eval_before_cp;
+        const moveObj = movesByPly.get(p.ply);
+        const mateBeforeRaw = moveObj?.mateBefore ?? null;
+        const mateBeforeForUser =
+          mateBeforeRaw === null ? null : p.user_color === "white" ? mateBeforeRaw : -mateBeforeRaw;
+
+        // Strictly exclude already-hopeless positions from generated puzzles
+        if (isAlreadyHopeless(evalBeforeUser, mateBeforeForUser)) {
+          filteredOutHopelessCount++;
+          continue;
+        }
+
+        const parsed = parseVariationLine(
+          p.fen_before,
+          p.best_uci,
+          p.best_san,
+          moveObj?.variation ?? p.variation
+        );
+        if (!parsed.bestUci || !parsed.bestSan) continue;
+
+        const motifs = detectMotifsForPuzzle({
+          fenBefore: p.fen_before,
+          bestUci: parsed.bestUci,
+          bestSan: parsed.bestSan,
+          userColor: p.user_color,
+          patternType: p.pattern_type,
+          mateBeforeForUser,
+        });
+
+        const metrics = computePuzzleMetrics({
+          winPctLoss: p.win_pct_loss,
+          cpLoss: p.cp_loss,
+          evalBeforeUserCp: evalBeforeUser,
+          mateBeforeForUser,
+          phase: p.phase,
+          clockRemainingSec: p.clock_remaining_sec,
+          clockInitialSec: g.clock_initial,
+          motifs,
+          variationLen: parsed.variationUci.length,
+          bestSan: parsed.bestSan,
+        });
+
+        const prevMv = movesByPly.get(p.ply - 1);
+        const prevMove = prevMv
+          ? { from: prevMv.from, to: prevMv.to, san: prevMv.san, uci: prevMv.uci }
+          : null;
+
+        const posKey = `${p.game_id}:${p.ply}`;
+        const existing = drillByPos.get(posKey);
+        if (!existing) {
+          drillByPos.set(posKey, {
+            ...enriched,
+            best_uci: parsed.bestUci,
+            best_san: parsed.bestSan,
+            quality_score: metrics.qualityScore,
+            puzzle_rating: metrics.puzzleRating,
+            difficulty: metrics.difficulty,
+            difficulty_label: metrics.difficultyLabel,
+            expected_points_loss: metrics.expectedPointsLoss,
+            motifs,
+            variation_uci: parsed.variationUci,
+            variation_san: parsed.variationSan,
+            is_multi_move: metrics.isMultiMove,
+            time_pressure: metrics.timePressure,
+            mate_before: mateBeforeForUser,
+            prev_move: prevMove,
+          });
+        } else {
+          // Merge motif tags and keep higher-value primary entry
+          const mergedMotifs = Array.from(new Set([...existing.motifs, ...motifs]));
+          const preferNew =
+            (p.category === "missed_pattern" && existing.category !== "missed_pattern") ||
+            metrics.qualityScore > existing.quality_score;
+          if (preferNew) {
+            drillByPos.set(posKey, {
+              ...enriched,
+              best_uci: parsed.bestUci,
+              best_san: parsed.bestSan,
+              quality_score: Math.max(existing.quality_score, metrics.qualityScore),
+              puzzle_rating: metrics.puzzleRating,
+              difficulty: metrics.difficulty,
+              difficulty_label: metrics.difficultyLabel,
+              expected_points_loss: metrics.expectedPointsLoss,
+              motifs: mergedMotifs,
+              variation_uci: parsed.variationUci,
+              variation_san: parsed.variationSan,
+              is_multi_move: metrics.isMultiMove,
+              time_pressure: metrics.timePressure,
+              mate_before: mateBeforeForUser,
+              prev_move: prevMove,
+            });
+          } else {
+            existing.motifs = mergedMotifs;
+          }
+        }
       }
     }
   }
@@ -1058,13 +1615,36 @@ export async function getPatternsReport(store: GameStore, username: string, filt
         };
       });
 
-  drillCandidates.sort((a, b) => b.win_pct_loss - a.win_pct_loss || b.created_at - a.created_at);
+  const sortedDrills = Array.from(drillByPos.values()).sort(
+    (a, b) =>
+      b.quality_score - a.quality_score ||
+      b.win_pct_loss - a.win_pct_loss ||
+      b.created_at - a.created_at
+  );
+  const topDrills = sortedDrills.slice(0, 60);
+
+  const motifCountMap = new Map<string, number>();
+  for (const d of topDrills) {
+    for (const m of d.motifs) {
+      motifCountMap.set(m, (motifCountMap.get(m) ?? 0) + 1);
+    }
+  }
+  const motifCounts = Array.from(motifCountMap.entries())
+    .filter(([m]) => m !== "missed_pin_skewer" || (!motifCountMap.has("missed_pin") && !motifCountMap.has("missed_skewer")))
+    .map(([motif, count]) => ({
+      motif,
+      label: MOTIF_LABELS[motif] ?? PATTERN_META[motif as PatternType]?.label ?? motif,
+      count,
+    }))
+    .sort((a, b) => b.count - a.count);
 
   return {
     analyzedGames: analyzedCount,
     mistakes: buildGroups("mistake"),
     missedPatterns: buildGroups("missed_pattern"),
-    drills: drillCandidates.slice(0, 30),
+    drills: topDrills,
+    motifCounts,
+    filteredOutHopelessCount,
   };
 }
 
