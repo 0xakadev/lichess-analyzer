@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import { PatternsClient, type PatternsResponse } from "@/components/pages/PatternsClient";
 
 export const metadata: Metadata = {
@@ -22,7 +22,7 @@ export default async function PatternsPage({
 
   const initialData = await fetchBackendServer<PatternsResponse>(
     `/api/users/${encodeURIComponent(username)}/patterns`,
-    { speed: filters.speed, color: filters.color, days: filters.days }
+    buildServerFilterParams(filters)
   );
 
   return (

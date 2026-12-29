@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, firstParam, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import { LossesClient, type LossesResponse } from "@/components/pages/LossesClient";
 
 export const metadata: Metadata = {
@@ -21,7 +21,7 @@ export default async function LossesPage({
 
   const initialData = await fetchBackendServer<LossesResponse>(
     `/api/users/${encodeURIComponent(username)}/losses`,
-    { speed: filters.speed, color: filters.color, days: filters.days, reason, phase, page: 1, pageSize: 20 }
+    buildServerFilterParams(filters, { reason, phase, page: 1, pageSize: 20 })
   );
 
   return (

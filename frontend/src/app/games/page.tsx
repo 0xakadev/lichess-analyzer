@@ -1,6 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
-import { fetchBackendServer, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
+import { buildServerFilterParams, fetchBackendServer, resolveServerContext, type RawSearchParams } from "@/lib/server-api";
 import { GamesClient, type GamesResponse } from "@/components/pages/GamesClient";
 
 export const metadata: Metadata = {
@@ -18,7 +18,7 @@ export default async function GamesPage({
   const { username, filters } = await resolveServerContext(sp);
   const initialData = await fetchBackendServer<GamesResponse>(
     `/api/users/${encodeURIComponent(username)}/games`,
-    { speed: filters.speed, color: filters.color, days: filters.days, page: 1, pageSize: 25 }
+    buildServerFilterParams(filters, { page: 1, pageSize: 30 })
   );
 
   return (

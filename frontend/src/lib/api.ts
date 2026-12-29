@@ -1,4 +1,4 @@
-import { idbGet, idbSet } from "./indexedDbCache";
+import { idbGet, scheduleIdleIdbSet } from "./indexedDbCache";
 import type { GlobalFilters } from "./types";
 
 export function parseDateRangeTimestamps(filters: GlobalFilters): {
@@ -45,9 +45,60 @@ export function filterQuery(
 }
 
 const inflightGets = new Map<string, Promise<unknown>>();
+const MEMORY_CACHE_MAX_ENTRIES = 60;
+const memoryCache = new Map<string, { value: unknown; expiresAt: number }>();
+
+function getMemoryCache<T>(path: string): T | null {
+  const entry = memoryCache.get(path);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    memoryCache.delete(path);
+    return null;
+  }
+  // Refresh LRU recency
+  memoryCache.delete(path);
+  memoryCache.set(path, entry);
+  return entry.value as T;
+}
+
+function setMemoryCache<T>(path: string, value: T, ttlMs: number): void {
+  if (memoryCache.has(path)) {
+    memoryCache.delete(path);
+  }
+  memoryCache.set(path, { value, expiresAt: Date.now() + ttlMs });
+  if (memoryCache.size > MEMORY_CACHE_MAX_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      memoryCache.delete(oldestKey);
+    }
+  }
+}
+
+export function clearApiMemoryCachePrefix(prefix: string): void {
+  for (const key of memoryCache.keys()) {
+    if (key.startsWith(prefix)) {
+      memoryCache.delete(key);
+    }
+  }
+}
 
 function isCacheableApiPath(path: string): boolean {
   return path.startsWith("/api/") && !path.includes("/sync/");
+}
+
+function cacheTtlForPath(path: string): number {
+  return path.startsWith("/api/games/") ? 60 * 60 * 1000 : 30 * 60 * 1000;
+}
+
+export async function readWarmApiCache<T>(path: string): Promise<T | null> {
+  if (!isCacheableApiPath(path)) return null;
+  const mem = getMemoryCache<T>(path);
+  if (mem !== null) return mem;
+  const cached = await idbGet<T>(path);
+  if (cached !== null) {
+    setMemoryCache(path, cached, cacheTtlForPath(path));
+  }
+  return cached;
 }
 
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -64,15 +115,16 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
       }
       const data = (await res.json()) as T;
       if (isCacheableApiPath(path)) {
-        const ttl = path.startsWith("/api/games/") ? 60 * 60 * 1000 : 30 * 60 * 1000;
-        void idbSet(path, data, ttl);
+        const ttl = cacheTtlForPath(path);
+        setMemoryCache(path, data, ttl);
+        scheduleIdleIdbSet(path, data, ttl);
       }
       return data;
     })
     .catch(async (err) => {
-      // Offline / transient network fallback to IndexedDB cache
+      // Offline / transient network fallback to memory/IndexedDB cache
       if (isCacheableApiPath(path) && !(err instanceof DOMException && err.name === "AbortError")) {
-        const cached = await idbGet<T>(path);
+        const cached = await readWarmApiCache<T>(path);
         if (cached !== null) return cached;
       }
       throw err;
@@ -91,8 +143,7 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
 }
 
 export async function apiGetCached<T>(path: string): Promise<T | null> {
-  if (!isCacheableApiPath(path)) return null;
-  return idbGet<T>(path);
+  return readWarmApiCache<T>(path);
 }
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
