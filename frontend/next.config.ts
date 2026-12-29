@@ -2,6 +2,11 @@ import type { NextConfig } from "next";
 
 const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:4000";
 
+const CROSS_ORIGIN_ISOLATION_HEADERS = [
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
+];
+
 const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react", "recharts"],
@@ -40,6 +45,18 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         ],
+      },
+      {
+        source: "/analysis",
+        headers: CROSS_ORIGIN_ISOLATION_HEADERS,
+      },
+      {
+        source: "/analysis/:path*",
+        headers: CROSS_ORIGIN_ISOLATION_HEADERS,
+      },
+      {
+        source: "/games/:path*",
+        headers: CROSS_ORIGIN_ISOLATION_HEADERS,
       },
     ];
   },
